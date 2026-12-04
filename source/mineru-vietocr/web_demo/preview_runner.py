@@ -60,7 +60,27 @@ def image_preview(source: Path, output: Path, page_number: int | None):
         image.save(output, format="PNG")
 
 
-def preview(source: Path, output: Path, page_number: int | None):
+def rotate_png(output: Path, rotate: int):
+    """Turn a rendered page counter-clockwise by ``rotate`` degrees, as the engine did before OCR."""
+    if not rotate:
+        return
+    if rotate not in (90, 180, 270):
+        raise ValueError("Góc xoay không hợp lệ.")
+    from PIL import Image
+    with Image.open(output) as image:
+        turned = image.rotate(rotate, expand=True)
+    turned.save(output, format="PNG")
+
+
+def preview(source: Path, output: Path, page_number: int | None, rotate: int = 0):
+    if rotate and page_number is None:
+        raise ValueError("--rotate chỉ dùng khi dựng một trang.")
+    _preview(source, output, page_number)
+    if page_number is not None:
+        rotate_png(output, rotate)
+
+
+def _preview(source: Path, output: Path, page_number: int | None):
     if source.suffix.lower() in IMAGE_SUFFIXES:
         image_preview(source, output, page_number)
         return
@@ -113,5 +133,6 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--page", type=int)
+    parser.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270))
     args = parser.parse_args()
-    preview(args.source, args.output, args.page)
+    preview(args.source, args.output, args.page, args.rotate)

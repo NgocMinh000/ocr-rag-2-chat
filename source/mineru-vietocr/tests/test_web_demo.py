@@ -187,3 +187,20 @@ def test_image_preview_is_single_upright_page(tmp_path):
         assert png.size == (1600, 500)
     with pytest.raises(ValueError):
         preview(source, page, 2)
+
+
+
+def test_preview_rotates_like_the_engine(tmp_path):
+    source = tmp_path / 'source.png'
+    image = Image.new('RGB', (400, 200), 'white')
+    image.putpixel((0, 0), (255, 0, 0))
+    image.save(source)
+    page = tmp_path / 'page.png'
+    preview(source, page, 1, rotate=180)
+    with Image.open(page) as png:
+        assert png.size == (400, 200) and png.getpixel((399, 199))[:3] == (255, 0, 0)
+    preview(source, page, 1, rotate=90)  # counter-clockwise: top-left goes to bottom-left
+    with Image.open(page) as png:
+        assert png.size == (200, 400) and png.getpixel((0, 399))[:3] == (255, 0, 0)
+    with pytest.raises(ValueError):
+        preview(source, tmp_path / 'info.json', None, rotate=90)

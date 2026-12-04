@@ -415,11 +415,25 @@ def create_app(settings: Settings, *, supervise=True):
             text = stream.read().decode("utf-8", errors="replace")
         return {"text": re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", text)}
 
-    async def preview_file(job, page=None, mode="source"):
+    def source_rotations(job):
+        """Pages the engine turned before OCR ({page: degrees counter-clockwise}), from the job manifest."""
+        orientation = (job.get("manifest") or {}).get("orientation") or {}
+        rotations = {}
+        for item in orientation.get("pages") or []:
+            try:
+                page, angle = int(item["page"]), int(item["rotated"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if angle in (90, 180, 270) and page >= 1:
+                rotations[page] = angle
+        return rotations
+
+    async def preview_file(job, page=None, mode="source", rotate=0):
         folder = jobs_root / job["id"]
         cache = folder / "preview"
         cache.mkdir(mode=0o700, exist_ok=True)
-        target = cache / (f"{mode}.json" if page is None else f"{mode}-{page}.png")
+        # The angle is part of the cache name: never serve an unrotated image cached before the job finished.
+        target = cache / (f"{mode}.json" if page is None else f"{mode}-{page}.png" if not rotate else f"{mode}-{page}-r{rotate}.png")
         if mode == "source":
             source = folder / ("source" + job["suffix"])
         else:
@@ -432,6 +446,8 @@ def create_app(settings: Settings, *, supervise=True):
                 command = [sys.executable, "-m", "web_demo.preview_runner", str(source), str(pending)]
                 if page is not None:
                     command += ["--page", str(page)]
+                if rotate:
+                    command += ["--rotate", str(rotate)]
                 process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.DEVNULL,
                                                                stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
                 try:
@@ -451,7 +467,16 @@ def create_app(settings: Settings, *, supervise=True):
         job = get_job(job_id)
         if job["suffix"] not in {".pdf", ".docx"} | IMAGE_SUFFIXES:
             raise HTTPException(415, "Web source preview supports PDF, DOCX and images")
-        return json.loads((await preview_file(job)).read_text(encoding="utf-8"))
+        info = json.loads((await preview_file(job)).read_text(encoding="utf-8"))
+        rotations = source_rotations(job)
+        if info.get("kind") == "pdf":
+            # Show pages the way the engine OCR'd them, so the source lines up with the layout/span pages.
+            sizes = info.get("sizes") or []
+            for page, angle in rotations.items():
+                if angle in (90, 270) and page <= len(sizes):
+                    sizes[page - 1] = list(reversed(sizes[page - 1]))
+            info["rotations"] = {str(page): angle for page, angle in sorted(rotations.items()) if page <= info.get("pages", 0)}
+        return info
 
     @app.get("/api/jobs/{job_id}/pages/{page}", include_in_schema=False)
     async def page_preview(job_id: str, page: int, mode: str = Query("source", pattern="^(source|layout|span)$")):
@@ -461,7 +486,8 @@ def create_app(settings: Settings, *, supervise=True):
         info = json.loads((await preview_file(job, mode=mode)).read_text(encoding="utf-8"))
         if page > info["pages"]:
             raise HTTPException(404, "Page not found")
-        return FileResponse(await preview_file(job, page, mode), media_type="image/png")
+        rotate = source_rotations(job).get(page, 0) if mode == "source" else 0
+        return FileResponse(await preview_file(job, page, mode, rotate), media_type="image/png")
 
     def inspection_index(job_id):
         job = get_job(job_id)

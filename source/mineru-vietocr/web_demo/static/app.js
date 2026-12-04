@@ -43,7 +43,9 @@ async function selectJob(id){ selectedJob=id; current=null; tab='text';sourceInf
   $('empty').classList.add('hidden');$('result').classList.remove('hidden');$('compare-empty').classList.add('hidden');$('comparison').classList.remove('hidden');await refreshJob();await history(); }
 async function refreshJob(){if(!selectedJob)return;const id=selectedJob;const job=await (await api(`/api/jobs/${id}`)).json();if(id!==selectedJob)return;current=job;$('job-name').textContent=job.filename;$('job-badge').className=`badge ${job.status}`;$('job-badge').textContent=labels[job.status];
   const m=job.manifest;const processor=m?.processor==='office_native'?'Office native':m?.processor==='mineru_pipeline'?'MinerU pipeline · VietOCR':job.suffix==='.docx'?'Office native':'MinerU pipeline';
-  $('job-info').textContent=`${size(job.size)} · ${processor} · ${job.suffix==='.docx'?'Trích xuất DOCX':job.parse_method==='ocr'?'Ép OCR':'Tự động'}${m?` · ${m.duration_seconds}s`:''}`;
+  const turn=orientationNote(m);
+  $('job-info').textContent=`${size(job.size)} · ${processor} · ${job.suffix==='.docx'?'Trích xuất DOCX':job.parse_method==='ocr'?'Ép OCR':'Tự động'}${turn.label}${m?` · ${m.duration_seconds}s`:''}`;
+  $('job-orientation').textContent=turn.warning;
   $('job-error').classList.toggle('hidden',!job.error);$('job-error').textContent=job.error||'';$('downloads').replaceChildren();$('artifacts').replaceChildren();
   if(m){link('document.md','Markdown',$('downloads'));link('content_list.json','Content JSON',$('downloads'));link('manifest.json','manifest.json',$('artifacts'));for(const name of Object.keys(m.artifacts)){if(!['document.md','content_list.json'].includes(name)&&!name.startsWith('inspection/'))link(name,name,$('artifacts'));}}
   $('artifacts').classList.toggle('hidden',!m);await Promise.all([renderTab(),refreshComparison()]);
@@ -54,12 +56,22 @@ async function renderTab(){if(!current)return;const job=current,id=selectedJob,r
   let text='';try{if(tab==='log'){text=(await (await api(`/api/jobs/${id}/log`)).json()).text;}else if(job.status==='completed'){const name=tab==='json'?'content_list.json':'document.md', key=id+name;if(!cache.has(key)){const r=await api(`/api/jobs/${id}/artifacts/${name}`);cache.set(key,await r.text());}text=cache.get(key);if(tab==='json')text=JSON.stringify(JSON.parse(text),null,2);}else{text=job.status==='failed'?'Xử lý không thành công. Mở tab Nhật ký engine để xem nguyên nhân.':'Kết quả sẽ xuất hiện khi tài liệu xử lý hoàn tất.';}}catch(e){text=e.message;}
   if(id===selectedJob&&renderingTab===tab&&$('content').textContent!==text){$('content').textContent=text;if(tab==='log')$('content').scrollTop=$('content').scrollHeight;}
 }
+// Pages the engine turned upright before OCR (manifest.orientation), shown next to the job and on the source pane.
+function orientationNote(m){
+  const o=m?.orientation;if(!o)return{label:'',warning:''};
+  const pages=o.pages||[],turned=pages.filter(p=>p.rotated),unsure=pages.filter(p=>p.warning==='uncertain').map(p=>p.page);
+  const label=turned.length===1?` · Đã tự xoay ${turned[0].rotated}°${o.checked_pages>1?` (trang ${turned[0].page})`:''}`:turned.length?` · Đã tự xoay ${turned.length} trang`:'';
+  const warning=[unsure.length?`Không chắc hướng trang ${unsure.join(', ')}: giữ nguyên hướng gốc, kiểm tra lại kết quả trang này.`:'',
+    o.skipped_reason?.startsWith('error')?`Không dò được hướng trang (${o.skipped_reason.slice(7)}); tài liệu được xử lý như khi tắt tự xoay.`:''].filter(Boolean).join(' ');
+  return{label,warning};
+}
 function buildPages(target, mode){
   target.replaceChildren();if(!sourceInfo||sourceInfo.kind!=='pdf')return;
   for(let number=1;number<=sourceInfo.pages;number++){
     const figure=document.createElement('figure');figure.dataset.page=String(number);
     const label=document.createElement('figcaption');label.textContent=`Trang ${number} / ${sourceInfo.pages}`;
-    const a=document.createElement('a');a.href=`/api/jobs/${selectedJob}/pages/${number}?mode=${mode}`;a.target='_blank';a.rel='noopener';a.title=`Mở ảnh trang ${number} kích thước lớn`;
+    const turned=mode==='source'?sourceInfo.rotations?.[number]:0;
+    const a=document.createElement('a');a.href=`/api/jobs/${selectedJob}/pages/${number}?mode=${mode}${turned?`&rotated=${turned}`:''}`;a.target='_blank';a.rel='noopener';a.title=`Mở ảnh trang ${number} kích thước lớn`;
     const img=document.createElement('img');const dims=sourceInfo.sizes?.[number-1]||[595,842];img.width=Math.round(dims[0]);img.height=Math.round(dims[1]);img.loading='lazy';img.decoding='async';img.alt=`${mode==='source'?'Tài liệu gốc':`MinerU ${mode}`} · trang ${number}`;img.src=a.href;
     img.onerror=()=>{label.textContent=`Trang ${number}: lỗi tải ảnh — bấm để mở / thử lại`;};a.append(img);figure.append(label,a);target.append(figure);
   }
@@ -99,11 +111,13 @@ addEventListener('message',async event=>{
 async function refreshComparison(){
   const id=selectedJob, job=current;if(!job)return;
   $('original-download').href=`/api/jobs/${id}/source`;
-  if(sourceJob!==id){
-    sourceJob=id;
+  // Reload once the job completes: the engine may have turned pages, and the source pane must match.
+  const sourceKey=`${id}:${(job.manifest?.orientation?.pages||[]).filter(p=>p.rotated).map(p=>`${p.page}/${p.rotated}`).join(',')}`;
+  if(sourceJob!==sourceKey){
+    sourceJob=sourceKey;
     try{const info=await (await api(`/api/jobs/${id}/preview`)).json();if(id!==selectedJob)return;
       sourceInfo=info;
-      if(info.kind==='pdf'){$('source-description').textContent=info.source==='image'?'Ảnh gốc (đã xoay theo EXIF như engine) · không qua OCR':'Cuộn liên tục toàn bộ trang gốc · không qua OCR';$('page-controls').classList.remove('hidden');$('page-jump').replaceChildren();for(let n=1;n<=info.pages;n++)$('page-jump').append(new Option(String(n),String(n)));$('page-count').textContent=`/ ${info.pages}`;$('source-message').textContent='';buildPages($('source-pages'),'source');}
+      if(info.kind==='pdf'){const turnedPages=Object.keys(info.rotations||{});$('source-description').textContent=info.source==='image'?(turnedPages.length?`Ảnh gốc · đã tự xoay ${info.rotations[turnedPages[0]]}° như engine trước khi OCR`:'Ảnh gốc (đã xoay theo EXIF như engine) · không qua OCR'):(turnedPages.length?`Cuộn liên tục toàn bộ trang gốc · trang ${turnedPages.join(', ')} hiển thị theo hướng engine đã tự xoay`:'Cuộn liên tục toàn bộ trang gốc · không qua OCR');$('page-controls').classList.remove('hidden');$('page-jump').replaceChildren();for(let n=1;n<=info.pages;n++)$('page-jump').append(new Option(String(n),String(n)));$('page-count').textContent=`/ ${info.pages}`;$('source-message').textContent='';buildPages($('source-pages'),'source');}
       else{$('source-description').textContent='DOCX cuộn liên tục · bố cục có thể khác Word';$('source-text').textContent=info.text;$('source-text').classList.remove('hidden');$('source-message').textContent=info.truncated?'Bản xem trước văn bản giới hạn 1 triệu ký tự.':'';if(info.rich_preview){$('docx-preview').src=`/docx-viewer.html?job=${id}`;$('docx-preview').classList.remove('hidden');$('source-viewport').classList.add('hidden');}}
       renderAnnotations();
     }catch(e){if(id===selectedJob)$('source-message').textContent=e.message;}

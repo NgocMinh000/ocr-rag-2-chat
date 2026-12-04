@@ -474,3 +474,36 @@ def test_warmup_orientation_check_with_real_model(settings):
     engine.orienter = Wrong(orientation.Decision(0, 0.9, (0.9, 0.03, 0.03, 0.04)))
     with pytest.raises(RuntimeError, match="Orientation startup"):
         engine.check_orientation(Path(__file__).resolve().parents[1] / "examples/mineru_vi_test.png")
+
+
+def test_source_preview_follows_engine_rotation(settings):
+    from PIL import Image
+    app = create_app(replace(settings, max_bytes=1024 * 1024), supervise=False)
+    app.state.store.heartbeat("test", "ready", {})
+    with TestClient(app) as c:
+        buffer = io.BytesIO()
+        image = Image.new("RGB", (400, 200), "white")
+        image.putpixel((0, 0), (255, 0, 0))
+        image.save(buffer, format="PNG")
+        job = c.post("/v1/ocr/jobs", params={"filename": "photo.png"}, content=buffer.getvalue(),
+                     headers={"Idempotency-Key": "rot", "Content-Type": "application/octet-stream"}).json()
+        before = c.get(f"/api/jobs/{job['id']}/preview").json()  # still queued: as uploaded
+        assert before["sizes"] == [[400, 200]] and before["rotations"] == {}
+        upright = c.get(f"/api/jobs/{job['id']}/pages/1")
+        with Image.open(io.BytesIO(upright.content)) as png:
+            assert png.getpixel((0, 0))[:3] == (255, 0, 0)
+        store = app.state.store
+        store.claim("test")
+        result = settings.data / "jobs" / job["id"] / "attempt-1/result"
+        result.mkdir(parents=True)
+        report = orientation.base_report(enabled=True)
+        report["pages"] = [{"page": 1, "rotated": 90, "confidence": 0.9, "probs": {}, "warning": None}]
+        store.finish(job["id"], "test", status="completed", manifest={"artifacts": {}, "orientation": report},
+                     result_path=result.relative_to(settings.data).as_posix())
+        after = c.get(f"/api/jobs/{job['id']}/preview").json()
+        assert after["sizes"] == [[200, 400]] and after["rotations"] == {"1": 90}
+        turned = c.get(f"/api/jobs/{job['id']}/pages/1")
+        with Image.open(io.BytesIO(turned.content)) as png:
+            assert png.size == (200, 400) and png.getpixel((0, 399))[:3] == (255, 0, 0)
+        cache = settings.data / "jobs" / job["id"] / "preview"
+        assert (cache / "source-1.png").is_file() and (cache / "source-1-r90.png").is_file()
