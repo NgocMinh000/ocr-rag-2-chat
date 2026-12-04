@@ -207,6 +207,20 @@ def _extract_artifacts(raw: Path, final: Path) -> dict[str, dict[str, Any]]:
     return artifacts
 
 
+def _orienter(bundle: Path, required: bool):
+    """PageOrienter for auto-rotate; thresholds follow OCR_ENGINE_AUTO_ROTATE_MIN_CONF/_MIN_MARGIN like the server."""
+    from . import orientation
+
+    try:
+        return orientation.PageOrienter(orientation.model_path(bundle),
+                                        min_conf=float(os.environ.get("OCR_ENGINE_AUTO_ROTATE_MIN_CONF", orientation.DEFAULT_MIN_CONF)),
+                                        min_margin=float(os.environ.get("OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN", orientation.DEFAULT_MIN_MARGIN)))
+    except (OSError, RuntimeError, ValueError):
+        if required:
+            raise
+        return None
+
+
 def _run(args: argparse.Namespace) -> int:
     bundle, model_dir, weights = _paths(args)
     verify_assets(model_dir, weights, args.weights_sha256)
@@ -214,6 +228,10 @@ def _run(args: argparse.Namespace) -> int:
     source = Path(args.input).expanduser().absolute()
     suffix = _validate_input(source, args.max_bytes, args.max_pages, args.max_pixels)
     source_name = source.name
+    auto_rotate = args.auto_rotate == "on"
+    # Text and Office inputs never go through OCR: no model needed for them.
+    needs_model = auto_rotate and suffix not in {".txt", ".docx", ".pptx", ".xlsx"}
+    orienter = _orienter(bundle, required=True) if needs_model else None
     destination = Path(args.output).expanduser().absolute()
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"output already exists: {destination}")
@@ -238,15 +256,22 @@ def _run(args: argparse.Namespace) -> int:
             artifacts = {name: {"sha256": sha256_file(final / name), "size": (final / name).stat().st_size} for name in ("document.md", "content_list.json")}
             processor = "text_passthrough"
             effective_method = None
+            from . import orientation
+
+            orientation_report = orientation.base_report(
+                enabled=auto_rotate, skipped_reason=orientation.skip_reason(suffix, "auto", None, enabled=auto_rotate))
         else:
             from mineru.cli.common import do_parse, read_fn
+            from .runtime import prepare_input
 
             effective_method = "ocr" if suffix in IMAGE_SUFFIXES else args.parse_method
             raw = work / "raw"
+            pdf_bytes, orientation_report = prepare_input(snapshot, suffix, effective_method, read_fn=read_fn,
+                                                          orienter=orienter, auto_rotate=auto_rotate)
             do_parse(
                 output_dir=str(raw),
                 pdf_file_names=["document"],
-                pdf_bytes_list=[read_fn(snapshot, file_suffix="tiff" if suffix == ".tif" else suffix.lstrip("."))],
+                pdf_bytes_list=[pdf_bytes],
                 p_lang_list=["vi"],
                 backend="pipeline",
                 parse_method=effective_method,
@@ -270,6 +295,7 @@ def _run(args: argparse.Namespace) -> int:
             "engine": {"backend": "pipeline", "language": "vi", "mineru_version": _version("mineru"), "vietocr_version": _version("vietocr"), "torch_version": _version("torch"), "checkpoint_sha256": args.weights_sha256, "device": device},
             "processor": processor,
             "parse_method": effective_method,
+            "orientation": orientation_report,
             "duration_seconds": round(time.perf_counter() - started, 3),
             "artifacts": artifacts,
         }
@@ -286,7 +312,18 @@ def _doctor(args: argparse.Namespace) -> int:
     import torch
 
     gpu_index = int(device.split(":", 1)[1]) if ":" in device else 0
-    details = {"status": "ready", "bundle_root": str(bundle), "models": str(model_dir), "checkpoint": str(weights), "device": device, "gpu": torch.cuda.get_device_name(gpu_index) if device.startswith("cuda") else None, "python": sys.version.split()[0], "torch": torch.__version__, "mineru": _version("mineru"), "vietocr": _version("vietocr")}
+    from . import orientation
+    from .settings import parse_switch
+
+    rotate_default = parse_switch(os.environ.get("OCR_ENGINE_AUTO_ROTATE", "on"), "OCR_ENGINE_AUTO_ROTATE")
+    orienter = _orienter(bundle, required=rotate_default)
+    if orienter is not None:
+        from PIL import Image
+
+        orienter.decide_image(Image.new("RGB", (448, 448), "white"))  # one real onnxruntime pass
+    orientation_details = {"auto_rotate": rotate_default, "orientation_model": str(orientation.model_path(bundle)),
+                           "orientation_model_sha256": orienter.sha256 if orienter else None}
+    details = {"status": "ready", "bundle_root": str(bundle), "models": str(model_dir), "checkpoint": str(weights), "device": device, "gpu": torch.cuda.get_device_name(gpu_index) if device.startswith("cuda") else None, "python": sys.version.split()[0], "torch": torch.__version__, "mineru": _version("mineru"), "vietocr": _version("vietocr"), **orientation_details}
     print(json.dumps(details, ensure_ascii=False))
     return 0
 
@@ -307,6 +344,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--output", required=True, help="New output directory; must not exist")
     run.add_argument("--parse-method", choices=("auto", "ocr"), default="auto")
     run.add_argument("--debug", action="store_true")
+    run.add_argument("--auto-rotate", choices=("on", "off"), default="on",
+                     help="Detect and fix pages turned 90/180/270 degrees before OCR (default on)")
     run.add_argument("--max-bytes", type=int, default=250 * 1024 * 1024)
     run.add_argument("--max-pages", type=int, default=200)
     run.add_argument("--max-pixels", type=int, default=80_000_000)

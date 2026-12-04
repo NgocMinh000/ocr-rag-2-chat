@@ -24,6 +24,10 @@ class Settings:
     public_origin: str = ""
     # Server-side folders the web UI may browse and submit from (empty = feature off).
     server_file_roots: tuple[Path, ...] = ()
+    # Detect pages turned 90/180/270 degrees and fix them before OCR (default for jobs without auto_rotate).
+    auto_rotate: bool = True
+    auto_rotate_min_conf: float = 0.6
+    auto_rotate_min_margin: float = 0.3
 
     def __post_init__(self):
         if not self.device.startswith("cuda"):
@@ -37,6 +41,8 @@ class Settings:
             origin = urlsplit(self.public_origin)
             if origin.scheme not in {"http", "https"} or not origin.netloc or origin.path or origin.query or origin.fragment or origin.username:
                 raise ValueError("OCR_ENGINE_PUBLIC_ORIGIN must be an exact http(s) origin without path")
+        if not 0 < self.auto_rotate_min_conf <= 1 or not 0 <= self.auto_rotate_min_margin <= 1:
+            raise ValueError("OCR_ENGINE_AUTO_ROTATE_MIN_CONF must be in (0,1] and OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN in [0,1]")
         roots = []
         for root in self.server_file_roots:
             root = Path(root)
@@ -59,4 +65,16 @@ class Settings:
             allowed_hosts=tuple(s.strip() for s in os.getenv("OCR_ENGINE_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if s.strip()),
             public_origin=os.getenv("OCR_ENGINE_PUBLIC_ORIGIN", ""),
             server_file_roots=tuple(Path(s.strip()) for s in os.getenv("OCR_ENGINE_SERVER_FILE_ROOTS", "").split(os.pathsep) if s.strip()),
+            auto_rotate=parse_switch(os.getenv("OCR_ENGINE_AUTO_ROTATE", "on"), "OCR_ENGINE_AUTO_ROTATE"),
+            auto_rotate_min_conf=float(os.getenv("OCR_ENGINE_AUTO_ROTATE_MIN_CONF", "0.6")),
+            auto_rotate_min_margin=float(os.getenv("OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN", "0.3")),
         )
+
+
+def parse_switch(value: str, name: str = "value") -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"on", "true", "1", "yes"}:
+        return True
+    if normalized in {"off", "false", "0", "no"}:
+        return False
+    raise ValueError(f"{name} must be on or off")

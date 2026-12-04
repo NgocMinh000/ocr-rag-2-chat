@@ -15,6 +15,9 @@ def main(argv=None):
     parser.add_argument("--server-files", action="append", metavar="DIR", default=None,
                         help="Allow the web UI to browse and OCR files under DIR on this server (repeatable). "
                              "Overrides OCR_ENGINE_SERVER_FILE_ROOTS.")
+    parser.add_argument("--auto-rotate", choices=("on", "off"), default=None,
+                        help="Detect and fix pages turned 90/180/270 degrees before OCR (default on; jobs may override). "
+                             "Overrides OCR_ENGINE_AUTO_ROTATE.")
     args = parser.parse_args(argv)
     os.umask(0o077)
     os.environ["OCR_ENGINE_BUNDLE"] = str(Path(args.bundle_root).resolve())
@@ -22,6 +25,8 @@ def main(argv=None):
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if args.server_files is not None:
         os.environ["OCR_ENGINE_SERVER_FILE_ROOTS"] = os.pathsep.join(str(Path(d).expanduser().resolve()) for d in args.server_files)
+    if args.auto_rotate is not None:
+        os.environ["OCR_ENGINE_AUTO_ROTATE"] = args.auto_rotate
     from .settings import Settings
     settings = Settings.from_env()
     import uvicorn

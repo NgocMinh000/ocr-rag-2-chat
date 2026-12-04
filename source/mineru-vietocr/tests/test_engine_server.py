@@ -233,6 +233,10 @@ def test_settings_validation(settings):
         replace(settings, server_file_roots=(settings.data / "missing",))
     with pytest.raises(ValueError):
         replace(settings, server_file_roots=(Path("relative"),))
+    with pytest.raises(ValueError):
+        replace(settings, auto_rotate_min_conf=0)
+    with pytest.raises(ValueError):
+        replace(settings, auto_rotate_min_margin=1.5)
 
 
 def test_pipeline_is_called_once_per_document(settings, monkeypatch):
@@ -253,6 +257,7 @@ def test_pipeline_is_called_once_per_document(settings, monkeypatch):
         (raw / "document.md").write_text("Tiếng Việt", encoding="utf-8")
         (raw / "document_content_list.json").write_text("[]")
     engine.do_parse = parse
+    engine.orienter = None
     manifest = engine.process(source, settings.data / "result", parse_method="ocr")
     assert len(calls) == 1
     options = calls[0]
@@ -280,3 +285,192 @@ def test_failed_warmup_blocks_readiness(settings):
 
 def test_api_import_does_not_load_torch():
     subprocess.run([sys.executable, "-c", "import sys; import mineru_vietocr_engine.server; assert 'torch' not in sys.modules"], check=True)
+
+
+# ---------------- auto-rotate (PLAN_AUTO_ROTATE.md section 5.2) ----------------
+import io
+
+from PIL import Image
+from pypdf import PdfReader
+
+from mineru_vietocr_engine import orientation
+from mineru_vietocr_engine.settings import parse_switch
+
+
+def image_to_pdf(path, **_):
+    """Stand-in for MinerU read_fn: images become a one-page PDF, PDFs pass through."""
+    data = Path(path).read_bytes()
+    if Path(path).suffix.lower() == ".pdf":
+        return data
+    buffer = io.BytesIO()
+    Image.open(io.BytesIO(data)).convert("RGB").save(buffer, format="PDF", resolution=200)
+    return buffer.getvalue()
+
+
+class StubOrienter:
+    min_conf, min_margin, sha256 = 0.6, 0.3, orientation.MODEL_SHA256
+
+    def __init__(self, decision=None, error=None):
+        self.decision, self.error, self.calls = decision, error, 0
+
+    def decide_image(self, image):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.decision
+
+
+def stub_engine(settings, monkeypatch, orienter, suffix=".png"):
+    engine = DocumentEngine.__new__(DocumentEngine)
+    engine.settings = settings
+    engine.details = lambda: {"model_instance_id": "same"}
+    engine.read_fn = image_to_pdf
+    engine.orienter = orienter
+    calls = []
+
+    def parse(**options):
+        calls.append(options)
+        raw = Path(options["output_dir"]) / "document/ocr"
+        raw.mkdir(parents=True)
+        (raw / "document.md").write_text("Tiếng Việt", encoding="utf-8")
+        (raw / "document_content_list.json").write_text("[]")
+    engine.do_parse = parse
+    settings.data.mkdir(exist_ok=True)
+    source = settings.data / f"page{suffix}"
+    if suffix == ".pdf":
+        source.write_bytes(image_to_pdf(write_png(settings.data / "page.png")))
+    else:
+        write_png(source)
+    monkeypatch.setattr(cli, "_validate_input", lambda *args: suffix)
+    return engine, source, calls
+
+
+def write_png(path):
+    Image.new("RGB", (300, 200), "white").save(path)
+    return path
+
+
+def page_rotations(pdf_bytes):
+    return [page.rotation for page in PdfReader(io.BytesIO(pdf_bytes)).pages]
+
+
+def test_upside_down_image_is_rotated_before_parse(settings, monkeypatch):
+    turned = orientation.Decision(180, 0.91, (0.02, 0.03, 0.91, 0.04))
+    engine, source, calls = stub_engine(settings, monkeypatch, StubOrienter(turned))
+    manifest = engine.process(source, settings.data / "result")
+    assert page_rotations(calls[0]["pdf_bytes_list"][0]) == [180]
+    report = manifest["orientation"]
+    assert report["enabled"] is True and report["skipped_reason"] is None and report["checked_pages"] == 1
+    assert report["model_sha256"] == orientation.MODEL_SHA256 and report["strategy"] == "tiles8+center"
+    assert report["pages"] == [{"page": 1, "rotated": 180, "confidence": 0.91,
+                                "probs": {"0": 0.02, "90": 0.03, "180": 0.91, "270": 0.04}, "warning": None}]
+
+
+def test_text_layer_pdf_in_auto_mode_skips_orienter(settings, monkeypatch):
+    import mineru.utils.pdf_classify as pdf_classify
+    monkeypatch.setattr(pdf_classify, "classify", lambda pdf_bytes: "txt")
+    stub = StubOrienter(orientation.Decision(180, 0.9, (0.03, 0.03, 0.9, 0.04)))
+    engine, source, calls = stub_engine(settings, monkeypatch, stub, suffix=".pdf")
+    manifest = engine.process(source, settings.data / "result", parse_method="auto")
+    assert stub.calls == 0 and manifest["orientation"]["skipped_reason"] == "text_layer"
+    assert calls[0]["pdf_bytes_list"][0] == source.read_bytes()
+    # Scanned PDF in auto mode is checked.
+    monkeypatch.setattr(pdf_classify, "classify", lambda pdf_bytes: "ocr")
+    manifest = engine.process(source, settings.data / "result-2", parse_method="auto")
+    assert stub.calls == 1 and manifest["orientation"]["pages"][0]["rotated"] == 180
+
+
+def test_disabled_passes_read_fn_bytes_unchanged(settings, monkeypatch):
+    turned = orientation.Decision(180, 0.91, (0.02, 0.03, 0.91, 0.04))
+    stub = StubOrienter(turned)
+    engine, source, calls = stub_engine(settings, monkeypatch, stub)
+    manifest = engine.process(source, settings.data / "result", auto_rotate=False)
+    assert stub.calls == 0 and calls[0]["pdf_bytes_list"][0] == image_to_pdf(source)
+    assert manifest["orientation"]["enabled"] is False and manifest["orientation"]["skipped_reason"] == "disabled"
+    # Server-wide off, job default follows it; a job may still opt in.
+    engine.settings = replace(settings, auto_rotate=False)
+    assert engine.process(source, settings.data / "result-2")["orientation"]["skipped_reason"] == "disabled"
+    assert engine.process(source, settings.data / "result-3", auto_rotate=True)["orientation"]["pages"][0]["rotated"] == 180
+
+
+def test_orienter_failure_never_fails_the_job(settings, monkeypatch):
+    engine, source, calls = stub_engine(settings, monkeypatch, StubOrienter(error=RuntimeError("onnxruntime exploded")))
+    manifest = engine.process(source, settings.data / "result")
+    assert manifest["orientation"]["skipped_reason"].startswith("error")
+    assert calls[0]["pdf_bytes_list"][0] == image_to_pdf(source)
+    assert (settings.data / "result/document.md").read_text(encoding="utf-8") == "Tiếng Việt"
+
+
+def test_txt_and_office_report_skip_reason(settings):
+    engine = DocumentEngine.__new__(DocumentEngine)
+    engine.settings = settings
+    engine.details = lambda: {}
+    engine.orienter = None
+    settings.data.mkdir()
+    source = settings.data / "a.txt"
+    source.write_text("Việt", encoding="utf-8")
+    assert engine.process(source, settings.data / "r")["orientation"]["skipped_reason"] == "text_passthrough"
+    assert orientation.skip_reason(".pptx", "auto", None, enabled=True) == "office"
+
+
+def test_auto_rotate_idempotency_and_public_field(client):
+    first = submit(client, auto_rotate="false")
+    assert first.status_code == 202 and first.json()["auto_rotate"] is False
+    assert submit(client, auto_rotate="false").status_code == 200
+    assert submit(client, auto_rotate="true").status_code == 409
+    assert submit(client).status_code == 409  # omitted = server default, a different request
+    plain = submit(client, key="document-2")
+    assert plain.status_code == 202 and plain.json()["auto_rotate"] is None
+    assert submit(client, key="document-2").status_code == 200
+
+
+def test_store_migrates_v1_database(settings):
+    import sqlite3
+    settings.data.mkdir()
+    db = sqlite3.connect(settings.data / "engine.sqlite3")
+    db.executescript("""
+        CREATE TABLE jobs (id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL,
+            document_id TEXT NOT NULL, filename TEXT NOT NULL, suffix TEXT NOT NULL, size INTEGER NOT NULL,
+            input_sha256 TEXT NOT NULL, parse_method TEXT NOT NULL, inspection INTEGER NOT NULL,
+            status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, worker_id TEXT, lease_until REAL,
+            result_path TEXT, manifest TEXT, error TEXT, error_code TEXT, created_at REAL NOT NULL,
+            updated_at REAL NOT NULL, started_at REAL, finished_at REAL);
+        INSERT INTO jobs (id, idempotency_key, fingerprint, document_id, filename, suffix, size, input_sha256,
+            parse_method, inspection, status, created_at, updated_at)
+            VALUES ('a', 'k', 'f', 'd', 'x.pdf', '.pdf', 1, 'h', 'auto', 0, 'completed', 1, 1);
+        PRAGMA user_version=1;""")
+    db.close()
+    store = Store(settings.data)
+    assert store.get("a")["auto_rotate"] is None
+    Store(settings.data)  # idempotent
+    with store.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_parse_switch_and_env(monkeypatch, tmp_path):
+    assert parse_switch("ON") is True and parse_switch("off") is False
+    with pytest.raises(ValueError):
+        parse_switch("maybe")
+    monkeypatch.setenv("OCR_ENGINE_AUTO_ROTATE", "off")
+    monkeypatch.setenv("OCR_ENGINE_AUTO_ROTATE_MIN_CONF", "0.7")
+    value = Settings.from_env()
+    assert value.auto_rotate is False and value.auto_rotate_min_conf == 0.7
+
+
+BUNDLE = Path(__file__).resolve().parents[3] / "engine"
+
+
+@pytest.mark.model
+def test_warmup_orientation_check_with_real_model(settings):
+    path = orientation.model_path(BUNDLE)
+    if not path.is_file():
+        pytest.skip("orientation model not installed")
+    engine = DocumentEngine.__new__(DocumentEngine)
+    engine.orienter = orientation.PageOrienter(path)
+    engine.check_orientation(Path(__file__).resolve().parents[1] / "examples/mineru_vi_test.png")
+
+    class Wrong(StubOrienter):
+        min_conf, min_margin = 0.6, 0.3
+    engine.orienter = Wrong(orientation.Decision(0, 0.9, (0.9, 0.03, 0.03, 0.04)))
+    with pytest.raises(RuntimeError, match="Orientation startup"):
+        engine.check_orientation(Path(__file__).resolve().parents[1] / "examples/mineru_vi_test.png")

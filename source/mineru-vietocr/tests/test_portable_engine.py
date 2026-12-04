@@ -37,12 +37,13 @@ def test_txt_passthrough_is_nfc_and_does_not_import_mineru(tmp_path, monkeypatch
         weights_sha256=cli.VIETOCR_SHA256, device="cpu", batch_size=16,
         window_size=16, input=str(source), output=str(output),
         max_bytes=1000, max_pages=1, max_pixels=1000,
-        parse_method="auto", debug=False,
+        parse_method="auto", debug=False, auto_rotate="on",
     )
     assert cli._run(args) == 0
     assert (output / "document.md").read_text(encoding="utf-8") == "Việt Nam\n"
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["processor"] == "text_passthrough"
+    assert manifest["orientation"]["skipped_reason"] == "text_passthrough"
     assert manifest["artifacts"]["document.md"]["sha256"] == cli.sha256_file(output / "document.md")
     with pytest.raises(FileExistsError):
         cli._run(args)
@@ -69,3 +70,11 @@ def test_symlink_input_rejected(tmp_path):
 def test_invalid_device_rejected():
     with pytest.raises(ValueError, match="device must be"):
         cli._check_device("cudafoo")
+
+
+def test_auto_rotate_flag_defaults_on():
+    parse = cli._parser().parse_args
+    assert parse(["run", "--input", "a.pdf", "--output", "out"]).auto_rotate == "on"
+    assert parse(["run", "--input", "a.pdf", "--output", "out", "--auto-rotate", "off"]).auto_rotate == "off"
+    with pytest.raises(SystemExit):
+        parse(["run", "--input", "a.pdf", "--output", "out", "--auto-rotate", "maybe"])

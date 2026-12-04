@@ -62,6 +62,9 @@ def create_app(settings: Settings, *, supervise=True):
                                "OCR_ENGINE_DEVICE": settings.device, "OCR_ENGINE_BATCH_SIZE": str(settings.batch_size),
                                "OCR_ENGINE_WINDOW_SIZE": str(settings.window_size),
                                "OCR_ENGINE_JOB_TIMEOUT": str(settings.job_timeout),
+                               "OCR_ENGINE_AUTO_ROTATE": "on" if settings.auto_rotate else "off",
+                               "OCR_ENGINE_AUTO_ROTATE_MIN_CONF": str(settings.auto_rotate_min_conf),
+                               "OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN": str(settings.auto_rotate_min_margin),
                                "OCR_ENGINE_ALLOWED_HOSTS": ",".join(settings.allowed_hosts),
                                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
                 with (settings.data / "worker.log").open("ab") as log:
@@ -153,7 +156,7 @@ def create_app(settings: Settings, *, supervise=True):
         return job
 
     def public(job, manifest=True):
-        fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "status", "attempt",
+        fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "status", "attempt",
                   "error", "error_code", "created_at", "updated_at", "started_at", "finished_at")
         result = {key: job[key] for key in fields}
         result["job_id"] = job["id"]
@@ -205,8 +208,9 @@ def create_app(settings: Settings, *, supervise=True):
 
     @app.post("/v1/ocr/jobs", status_code=202)
     @app.post("/api/jobs", status_code=202, include_in_schema=False)
-    async def submit(request: Request, filename: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False):
-        return await accept_job(request, filename, document_id, parse_method, inspection, request.stream())
+    async def submit(request: Request, filename: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
+                     auto_rotate: bool | None = Query(None, description="Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting")):
+        return await accept_job(request, filename, document_id, parse_method, inspection, request.stream(), auto_rotate)
 
     def server_path(raw: str, *, kind: str):
         """Resolve a user-supplied server path; it must stay inside a configured root."""
@@ -265,7 +269,8 @@ def create_app(settings: Settings, *, supervise=True):
         return {"enabled": True, "roots": roots, "path": str(folder), "parent": parent, "entries": entries, "truncated": truncated}
 
     @app.post("/api/jobs/from-server", status_code=202, include_in_schema=False)
-    async def submit_server_file(request: Request, path: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False):
+    async def submit_server_file(request: Request, path: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
+                                 auto_rotate: bool | None = None):
         source = server_path(path, kind="file")
         if source.stat().st_size > settings.max_bytes:
             raise HTTPException(413, "Document exceeds maximum file size")
@@ -275,11 +280,12 @@ def create_app(settings: Settings, *, supervise=True):
                 while chunk := await asyncio.to_thread(stream.read, 1024 * 1024):
                     yield chunk
         try:
-            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks())
+            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks(), auto_rotate)
         except PermissionError:
             raise HTTPException(403, "Không có quyền đọc file này")
 
-    async def accept_job(request: Request, filename: str, document_id: str, parse_method: str, inspection: bool, chunks):
+    async def accept_job(request: Request, filename: str, document_id: str, parse_method: str, inspection: bool, chunks,
+                         auto_rotate: bool | None = None):
         if health_details()["status"] != "ready":
             raise HTTPException(503, "Engine chưa sẵn sàng; kiểm tra /health/ready và worker.log")
         if not filename or len(filename) > 240 or any(c in filename for c in ("/", "\\")) or any(ord(c) < 32 for c in filename):
@@ -326,10 +332,13 @@ def create_app(settings: Settings, *, supervise=True):
                     os.close(fd)
             if not size:
                 raise HTTPException(400, "Empty input")
-            fingerprint = hashlib.sha256(json.dumps(dict(filename=filename, document_id=document_id, parse_method=parse_method,
-                                                         inspection=inspection, input_sha256=digest.hexdigest()), sort_keys=True).encode()).hexdigest()
+            options = dict(filename=filename, document_id=document_id, parse_method=parse_method,
+                           inspection=inspection, input_sha256=digest.hexdigest())
+            if auto_rotate is not None:  # absent keeps fingerprints of requests made before this option existed
+                options["auto_rotate"] = auto_rotate
+            fingerprint = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
             job = dict(id=job_id, document_id=document_id or job_id, filename=filename, suffix=suffix, size=size,
-                       input_sha256=digest.hexdigest(), parse_method=parse_method, inspection=inspection)
+                       input_sha256=digest.hexdigest(), parse_method=parse_method, inspection=inspection, auto_rotate=auto_rotate)
             saved, created = store.create(job, key, fingerprint, settings.max_pending)
             accepted = created
             return JSONResponse(public(saved), status_code=202 if created else 200, headers={"Location": f"/v1/ocr/jobs/{saved['id']}"})
