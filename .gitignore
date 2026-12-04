@@ -28,3 +28,6 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Extra models fetched at install time (checksum-pinned, see engine/bin/fetch-orientation-model.sh)
+engine/models-extra/
