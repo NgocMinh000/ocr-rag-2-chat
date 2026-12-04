@@ -165,6 +165,7 @@ addopts = ""
 testpaths = ["tests"]
 markers = [
     "integration: requires the running Docker Compose stack and NVIDIA GPU",
+    "model: needs engine/models-extra (orientation ONNX); skipped when missing",
 ]
 
 [tool.coverage.run]

@@ -13,7 +13,7 @@ if __name__ == "__main__":
     parser.add_argument("--python", required=True, help="Development Python with pytest and engine dependencies")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    tests = ["tests/test_engine_server.py", "tests/test_portable_engine.py", "tests/test_web_demo.py",
+    tests = ["tests/test_engine_server.py", "tests/test_portable_engine.py", "tests/test_web_demo.py", "tests/test_orientation.py",
              "tests/test_vietocr_recognizer.py", "tests/test_benchmark_vietocr.py"]
     command = [args.python, "-m", "pytest", "-p", "no:cacheprovider", *tests]
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
