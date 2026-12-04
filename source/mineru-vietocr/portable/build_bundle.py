@@ -67,7 +67,7 @@ def build(args: argparse.Namespace) -> None:
         if not (output / "SHA256SUMS").is_file() or digest(output / "models/vietocr/vgg_transformer.pth") != EXPECTED_CHECKPOINT_SHA:
             raise ValueError("--refresh-code requires a previously built, valid bundle")
     output.mkdir(parents=True, exist_ok=args.refresh_code)
-    for name in ("install", "engine", "verify", "smoke", "serve"):
+    for name in ("install", "engine", "verify", "smoke", "serve", "fetch-orientation-model"):
         target = output / "bin" / f"{name}.sh"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "portable" / f"{name}.sh", target)

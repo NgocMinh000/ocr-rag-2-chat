@@ -14,5 +14,7 @@ PIP="$ROOT/.venv/bin/pip"
 "$PIP" install --no-index --find-links "$ROOT/wheels" --constraint "$ROOT/constraints.txt" 'torch==2.11.0+cu130' 'torchvision==0.26.0+cu130'
 "$PIP" install --no-index --find-links "$ROOT/wheels" --constraint "$ROOT/constraints.txt" 'mineru[pipeline]==3.4.0' 'einops==0.8.1' 'gdown==5.2.2' 'Pillow==12.3.0' 'six==1.17.0'
 "$PIP" install --no-index --find-links "$ROOT/wheels" --no-deps 'vietocr==0.3.13'
+# Auto-rotate model (6.8 MB, SHA-256 pinned). Offline: ORIENTATION_MODEL_FILE=/path/inference.onnx
+"$ROOT/bin/fetch-orientation-model.sh"
 "$ROOT/bin/engine.sh" doctor
 echo 'Installed. Run ./bin/serve.sh for API/web-demo. Local CLI: ./bin/engine.sh run --input /path/file.pdf --output /path/new-result-dir'

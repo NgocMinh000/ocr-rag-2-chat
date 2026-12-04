@@ -25,12 +25,44 @@ CLI hỗ trợ --host/--port/--bundle-root/--data-dir. Env:
 | OCR_ENGINE_DATA | bundle/engine-data qua bin/serve.sh |
 | OCR_ENGINE_ALLOWED_HOSTS | localhost,127.0.0.1,[::1] |
 | OCR_ENGINE_DEVICE | cuda:0 |
-| OCR_ENGINE_WINDOW_SIZE / BATCH_SIZE | 16 / 16 |
+| OCR_ENGINE_WINDOW_SIZE / BATCH_SIZE | 16 / 64 |
 | OCR_ENGINE_MAX_PENDING | 32 |
 | OCR_ENGINE_JOB_TIMEOUT / STARTUP_TIMEOUT | 3600 / 300 giây |
 | OCR_ENGINE_PUBLIC_ORIGIN | rỗng; exact HTTPS origin khi reverse proxy |
+| OCR_ENGINE_SERVER_FILE_ROOTS | rỗng (tắt); các thư mục tuyệt đối, ngăn cách bằng `:` |
+| OCR_ENGINE_AUTO_ROTATE | on; `off` để tắt tự xoay trang (job vẫn bật riêng được bằng `auto_rotate=true`) |
+| OCR_ENGINE_AUTO_ROTATE_MIN_CONF / _MIN_MARGIN | 0.6 / 0.3 |
 
-RTX3090 24GB vẫn bắt đầu16/16, tăng chỉ sau benchmark tài liệu thực. `/metrics`
+Chọn file có sẵn trên server (tab "Trên server" của web): khởi động bằng
+`./bin/serve.sh --host 127.0.0.1 --port 8765 --server-files /đường/dẫn/thư-mục`
+(lặp lại cờ cho nhiều thư mục; cờ ghi đè `OCR_ENGINE_SERVER_FILE_ROOTS`). Web chỉ duyệt
+và đọc được file trong các thư mục này: đường dẫn được resolve, symlink trỏ ra ngoài và `..`
+bị từ chối (403), file/thư mục ẩn không hiện, chỉ liệt kê định dạng engine hỗ trợ. API không
+có xác thực, nên chỉ khai báo thư mục chứa tài liệu cần OCR, không khai báo `/` hay home.
+
+Tự xoay trang (mặc định bật): trước OCR, model `PP-LCNet_x1_0_doc_ori` (ONNX, CPU, 6.8 MB) dò hướng
+0°/90°/180°/270° của từng trang đi qua OCR. Trang lệch được xoay bằng thuộc tính `/Rotate`,
+không dựng lại ảnh nên không mất chất lượng. Ngưỡng bảo thủ: chỉ xoay khi độ tin cậy ≥ 0.6
+**và** hơn hướng 0° ít nhất 0.3, còn lại giữ nguyên và gắn cờ `uncertain` trong
+`manifest.orientation`. Model nằm ở `models-extra/doc_ori/` (ngoài git) và được
+`bin/install.sh` tải bằng `bin/fetch-orientation-model.sh`: ghim theo commit Hugging Face và
+kiểm tra SHA-256. Máy offline thì đặt `ORIENTATION_MODEL_FILE=/đường/dẫn/inference.onnx`.
+`engine.sh doctor` và warm-up của server đều kiểm tra model: warm-up xoay ảnh mẫu tiếng Việt
+180° và 90°, sai thì server không sẵn sàng. Tắt toàn server bằng `./bin/serve.sh --auto-rotate off`
+hoặc `OCR_ENGINE_AUTO_ROTATE=off`; CLI dùng `engine.sh run --auto-rotate off`. Khi tắt, dữ liệu
+đưa vào MinerU giống hệt từng byte so với bản không có tính năng.
+
+Đo trên Tesla V100, 2026-12-04 (CLI, `--auto-rotate on`):
+
+| Bộ dữ liệu | Kết quả |
+|---|---|
+| 200 ca xoay nhân tạo + 120 ảnh chụp MDPBench VI (chỉ bước dò hướng) | 200/200, 120/120; xoay nhầm trang thẳng: 0; độ tin cậy thấp nhất 0.76 |
+| 3 ảnh MDPBench bị xoay, Word F1 tự xoay / xoay tay / không xoay | exampaper_1 72.1 / 72.6 / 9.8; slide_11 84.0 / 81.9 / 0.0; financialreport_47 23.1 / 24.0 / 0.0 |
+| 17 ảnh MDPBench vốn thẳng + 6 PDF tiếng Việt (3 scan 20 trang, 3 có text layer) | `document.md` giống hệt từng byte với bản `68b2340`: 23/23; không trang nào bị xoay |
+| Thời gian dò hướng | 0.12–0.27 s mỗi ảnh, 0.05–0.13 s mỗi trang PDF; tổng 8.9 s trên ~950 s (≈0.9%) |
+
+Batch 64 đã benchmark trên Tesla V100 32GB: kết quả giống hệt batch 16, nhanh hơn
+~1.36 lần, VRAM đỉnh ~3.9GB. Window chỉ tăng sau benchmark tài liệu thực. `/metrics`
 có readiness, jobs theo trạng thái, GPU allocated bytes và diskfree;
 không phải tổng VRAM machine. `/api/health` có phiên bản/PID/model_instance_id để
 kiểm tra worker thường trực. `engine-data/worker.log` chứa startup/error,

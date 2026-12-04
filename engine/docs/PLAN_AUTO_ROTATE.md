@@ -1,6 +1,6 @@
 # Kế hoạch: tự xoay thẳng trang bị xoay (phương án A)
 
-Trạng thái: **đang triển khai** (theo từng giai đoạn ở mục 4). Nhánh: `server-v100`.
+Trạng thái: **đã triển khai** (giai đoạn 0–4). Kiểm tra bằng mắt trên trình duyệt (giai đoạn 3) còn chờ người dùng. Nhánh: `server-v100`.
 
 ## 1. Bối cảnh và mục tiêu
 
@@ -289,6 +289,24 @@ File mới: `source/mineru-vietocr/mineru_vietocr_engine/orientation.py`.
 | 3 ảnh MDPBench bị xoay (chạy đầu-cuối) | Word F1 ≥ mức xoay tay − 1 điểm (72.6 / 81.9 / 24.0%) |
 | 17 ảnh MDPBench vốn thẳng + 10 PDF tiếng Việt đã test trước đây | `document.md` giống hệt từng byte so với `68b2340` |
 | Thời gian | Mỗi trang OCR tăng ≤ 100 ms. Tổng thời gian 20 ảnh tăng ≤ 1% |
+
+### 5.4 Kết quả nghiệm thu
+
+Đo trên Tesla V100, 2026-12-04 (CLI, `--auto-rotate on`):
+
+| Bộ dữ liệu | Kết quả |
+|---|---|
+| 200 ca xoay nhân tạo + 120 ảnh chụp MDPBench VI (chỉ bước dò hướng) | 200/200, 120/120; xoay nhầm trang thẳng: 0; độ tin cậy thấp nhất 0.76 |
+| 3 ảnh MDPBench bị xoay, Word F1 tự xoay / xoay tay / không xoay | exampaper_1 72.1 / 72.6 / 9.8; slide_11 84.0 / 81.9 / 0.0; financialreport_47 23.1 / 24.0 / 0.0 |
+| 17 ảnh MDPBench vốn thẳng + 6 PDF tiếng Việt (3 scan 20 trang, 3 có text layer) | `document.md` giống hệt từng byte với bản `68b2340`: 23/23; không trang nào bị xoay |
+| Thời gian dò hướng | 0.12–0.27 s mỗi ảnh, 0.05–0.13 s mỗi trang PDF; tổng 8.9 s trên ~950 s (≈0.9%) |
+
+Ghi chú so với kế hoạch:
+- 4 PDF còn lại (tt04, tt07, tt08, vinamilk) chưa chạy lại vì người dùng dừng lượt đo giữa chừng.
+- Chọn ô: ô tối (tỉ lệ ≥ 0.5) có điểm 0 nhưng vẫn được dùng để lấp đủ 8 ô như cách A4 đã đo. Nếu loại hẳn,
+  ảnh chụp thiếu sáng chỉ còn ô giữa (như A1) và độ tin cậy thấp nhất giảm còn 0.54. Chỉ ô trắng hoàn toàn bị bỏ;
+  trang không còn ô nào thì gắn `no_text`.
+- `skipped_reason` có thêm giá trị `"text_passthrough"` cho TXT; manifest có thêm `checked_pages` và `seconds`.
 
 ## 6. Rủi ro và cách xử lý
 

@@ -23,6 +23,18 @@ SHA-256 trước khi đóng gói. Người vận hành
 chịu trách nhiệm kiểm tra điều khoản áp dụng cho model artifact trong môi trường
 triển khai của mình.
 
+## PP-LCNet_x1_0_doc_ori (tự xoay trang)
+
+Tính năng tự xoay trang dùng model phân loại hướng tài liệu `PP-LCNet_x1_0_doc_ori`
+của PaddlePaddle, bản ONNX. Model được tải lúc cài đặt bằng
+`bin/fetch-orientation-model.sh` vào `models-extra/doc_ori/` và không nằm trong git.
+Bản tải được ghim theo commit Hugging Face `7330ab7039123e46af2dc03154b9969aa412c61d`
+và SHA-256 `af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92`.
+
+Upstream: <https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx>
+
+License: Apache License 2.0.
+
 ## Service dependencies
 
 Lớp dịch vụ khai báo các dependency runtime trong `service/pyproject.toml`, gồm

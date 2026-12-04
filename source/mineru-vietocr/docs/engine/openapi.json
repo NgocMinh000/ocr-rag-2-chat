@@ -148,6 +148,24 @@
             }
           },
           {
+            "name": "auto_rotate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting",
+              "title": "Auto Rotate"
+            },
+            "description": "Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,

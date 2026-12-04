@@ -23,6 +23,12 @@ lang vi/checkpoint cố định; caller không đổi model. `inspection=true` l
 layout/span PDF và crop/index phục vụ đối chiếu; mặc định API false, web true.
 Inspection không thay output/thuật toán OCR, giới hạn crop 1.000 ảnh / 64 MiB.
 
+`auto_rotate=true|false` (tùy chọn): tự phát hiện trang bị xoay 90°/180°/270° và xoay thẳng
+trước OCR. Bỏ trống thì theo cấu hình server (`OCR_ENGINE_AUTO_ROTATE`, mặc định bật).
+Chỉ áp dụng cho trang đi qua OCR: ảnh, PDF ở `parse_method=ocr`, PDF scan ở `auto`.
+PDF có text layer, DOCX/PPTX/XLSX và TXT không bị đụng tới. Khi truyền, tham số nằm trong
+fingerprint idempotency: cùng key nhưng khác `auto_rotate` trả 409.
+
 Hỗ trợ PDF, PNG/JPEG/JPG/JP2/WebP/GIF/BMP/TIFF/TIF, DOCX/PPTX/XLSX, TXT.
 Không DOC/PPT/XLS/RTF/ODT; không Office conversion qua LibreOffice.
 Giới hạn: 250 MiB, PDF 200 trang, ảnh 80 megapixel, ảnh nhiều frame bị từ chối.
@@ -60,6 +66,26 @@ inspection/* nếu bật, manifest.json. Không cho arbitrary filesystem path.
 Manifest chứa source SHA256, processor, parse_method thực tế, checkpoint SHA,
 MinerU/VietOCR/Torch, GPU worker PID/model_instance_id, thời gian và SHA/size từng
 artifact. Manifest upload/download không tự lưu vào hệ thống khác; caller tự xử lý.
+
+`manifest.orientation` ghi lại việc tự xoay:
+
+```json
+"orientation": {
+  "enabled": true, "model": "PP-LCNet_x1_0_doc_ori", "model_sha256": "af9a0a4f…",
+  "strategy": "tiles8+center", "min_confidence": 0.6, "min_margin": 0.3,
+  "skipped_reason": null, "checked_pages": 1, "seconds": 0.07,
+  "pages": [{"page": 1, "rotated": 180, "confidence": 0.91,
+             "probs": {"0": 0.02, "90": 0.03, "180": 0.91, "270": 0.04}, "warning": null}]
+}
+```
+
+- `rotated`: số độ trang đã được xoay ngược chiều kim đồng hồ trước OCR. Bbox trong
+  `content_list.json` và `layout.pdf`/`span.pdf` tính theo trang **đã xoay**. File gốc giữ nguyên.
+- `pages` chỉ liệt kê trang có `rotated ≠ 0` hoặc có `warning`. `warning="uncertain"`: model không
+  đủ chắc chắn nên giữ nguyên hướng gốc. `warning="no_text"`: trang trắng.
+- `skipped_reason`: `null` (đã dò), `"disabled"`, `"text_layer"` (PDF có text layer ở `auto`),
+  `"office"`, `"text_passthrough"`, hoặc `"error: …"`. Lỗi khi dò hướng không làm hỏng job:
+  tài liệu được xử lý như khi tắt tính năng.
 
 Kiểm tra SHA256/size sau tải artifact. Manifest là completion marker, không có
 manifest “completed” cho OCR lỗi. Kết quả UTF-8 NFC; giữ cấu trúc nội dung MinerU,
