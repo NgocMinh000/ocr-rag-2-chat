@@ -166,6 +166,24 @@
             "description": "Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting"
           },
           {
+            "name": "dewarp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flatten curved page photos (images only, after auto-rotate) before OCR; omit to follow the server setting",
+              "title": "Dewarp"
+            },
+            "description": "Flatten curved page photos (images only, after auto-rotate) before OCR; omit to follow the server setting"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,

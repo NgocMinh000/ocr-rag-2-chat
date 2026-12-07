@@ -32,6 +32,8 @@ CLI hỗ trợ --host/--port/--bundle-root/--data-dir. Env:
 | OCR_ENGINE_SERVER_FILE_ROOTS | rỗng (tắt); các thư mục tuyệt đối, ngăn cách bằng `:` |
 | OCR_ENGINE_AUTO_ROTATE | on; `off` để tắt tự xoay trang (job vẫn bật riêng được bằng `auto_rotate=true`) |
 | OCR_ENGINE_AUTO_ROTATE_MIN_CONF / _MIN_MARGIN | 0.6 / 0.3 |
+| OCR_ENGINE_DEWARP | on; `off` để tắt nắn phẳng ảnh cong (job vẫn bật riêng được bằng `dewarp=true`) |
+| OCR_ENGINE_DEWARP_THREADS | 4 (số luồng CPU của onnxruntime khi nắn) |
 
 Chọn file có sẵn trên server (tab "Trên server" của web): khởi động bằng
 `./bin/serve.sh --host 127.0.0.1 --port 8765 --server-files /đường/dẫn/thư-mục`
@@ -60,6 +62,24 @@ hoặc `OCR_ENGINE_AUTO_ROTATE=off`; CLI dùng `engine.sh run --auto-rotate off`
 | 3 ảnh MDPBench bị xoay, Word F1 tự xoay / xoay tay / không xoay | exampaper_1 72.1 / 72.6 / 9.8; slide_11 84.0 / 81.9 / 0.0; financialreport_47 23.1 / 24.0 / 0.0 |
 | 17 ảnh MDPBench vốn thẳng + 6 PDF tiếng Việt (3 scan 20 trang, 3 có text layer) | `document.md` giống hệt từng byte với bản `68b2340`: 23/23; không trang nào bị xoay |
 | Thời gian dò hướng | 0.12–0.27 s mỗi ảnh, 0.05–0.13 s mỗi trang PDF; tổng 8.9 s trên ~950 s (≈0.9%) |
+
+Nắn phẳng ảnh cong (mặc định bật, chỉ ảnh): chạy sau tự xoay, trên CPU bằng onnxruntime với hai model
+ở `models-extra/dewarp/` (ngoài git): PP-OCRv5 mobile det để đo tỉ lệ chữ MinerU sẽ bỏ sót (D), và UVDoc
+đã cắt graph để lấy lưới nắn và đo độ cong (C). Ảnh chỉ được nắn khi D ≥ 0.02, C ≥ 15‰, không vùng chữ
+nào bị đẩy ra ngoài trang (nới lưới tối đa 4 ô, luôn cộng thêm 4 ô lề an toàn), và sau khi nắn
+D′ ≤ D + 0.15; ngược lại ảnh giữ nguyên từng byte. Ngưỡng cố định trong code (đã đánh giá trên MDPBench VI),
+không mở qua biến môi trường. Ảnh nắn được mã hóa JPEG q95 đúng như MinerU vẫn làm với mọi ảnh, rồi lưu
+thành `corrected.jpg`. `bin/install.sh` cài model bằng `bin/fetch-dewarp-models.sh`: tải hai file ghim
+theo commit Hugging Face, kiểm SHA-256, sinh `uvdoc_grid.onnx` bằng `onnx==1.23.2` trong một venv tạm
+(cần mạng). Máy offline: `DEWARP_MODELS_DIR=/thư/mục` chứa sẵn `det.onnx` và `uvdoc_grid.onnx`.
+Warm-up của server kiểm tra ảnh mẫu tiếng Việt phải giữ nguyên, và chính ảnh đó bị uốn cong phải được
+nắn; sai thì server không sẵn sàng. Worker tốn thêm khoảng 1.1 GB RAM. Tắt toàn server bằng
+`./bin/serve.sh --dewarp off` hoặc `OCR_ENGINE_DEWARP=off`; CLI dùng `engine.sh run --dewarp off`.
+
+Đo qua server, 2026-12-07, 100 ảnh MDPBench VI gửi nguyên bản (tự xoay + tự nắn): Word F1 ảnh cong 67.6 → 85.0
+(+17.4), ảnh chụp phẳng +2.6, trang số không đổi và không trang nào bị nắn, 0 ảnh giảm > 2 điểm do nắn;
+TEDS ảnh cong có bảng 34.1 → 39.6. Bước nắn mất p95 2.33 s với ảnh được nắn, p95 0.94 s với ảnh phẳng
+(CPU, 4 luồng). Chi tiết: `docs/PLAN_DEWARP.md` mục 6.4.
 
 Batch 64 đã benchmark trên Tesla V100 32GB: kết quả giống hệt batch 16, nhanh hơn
 ~1.36 lần, VRAM đỉnh ~3.9GB. Window chỉ tăng sau benchmark tài liệu thực. `/metrics`

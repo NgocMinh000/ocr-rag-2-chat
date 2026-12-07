@@ -35,6 +35,25 @@ Upstream: <https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx>
 
 License: Apache License 2.0.
 
+## UVDoc và PP-OCRv5 mobile det (nắn phẳng trang cong)
+
+Tính năng nắn phẳng ảnh chụp trang cong dùng hai model ONNX chạy trên CPU, tải lúc cài đặt bằng
+`bin/fetch-dewarp-models.sh` vào `models-extra/dewarp/` và không nằm trong git:
+
+- `uvdoc_grid.onnx`: sinh từ `PaddlePaddle/UVDoc_onnx` (`inference.onnx`, commit Hugging Face
+  `3bcf535371727d11e783101f79a504c68848aae3`, SHA-256
+  `54cab30dc2cf347b4f3d6971c833b1c3d84f5ef17280f1f6d15796bff20e63d6`) bằng cách cắt graph tại tensor lưới
+  `p2o.pd_op.add.41.0` (bỏ Resize + GridSample cuối). SHA-256 bản đã cắt:
+  `125957d5469208fb2fe9b6b5b598d848a6b6b7522082edd6748840f120fa60db`.
+  Upstream: <https://huggingface.co/PaddlePaddle/UVDoc_onnx>. UVDoc gốc: Verhoeven và cộng sự,
+  "UVDoc: Neural Grid-based Document Unwarping" (SIGGRAPH Asia 2023).
+- `det.onnx`: `PaddlePaddle/PP-OCRv5_mobile_det_onnx` (commit `e6f4fa85f00e168c862bc462aebca69eef9b3d3d`,
+  SHA-256 `a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d`), chỉ dùng để đo chữ cho cổng
+  quyết định, không thay bộ phát hiện chữ của MinerU.
+  Upstream: <https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx>
+
+License: Apache License 2.0 (cả hai bản phát hành của PaddlePaddle).
+
 ## Service dependencies
 
 Lớp dịch vụ khai báo các dependency runtime trong `service/pyproject.toml`, gồm

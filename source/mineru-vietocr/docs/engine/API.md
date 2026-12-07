@@ -29,6 +29,12 @@ Chỉ áp dụng cho trang đi qua OCR: ảnh, PDF ở `parse_method=ocr`, PDF s
 PDF có text layer, DOCX/PPTX/XLSX và TXT không bị đụng tới. Khi truyền, tham số nằm trong
 fingerprint idempotency: cùng key nhưng khác `auto_rotate` trả 409.
 
+`dewarp=true|false` (tùy chọn): nắn phẳng ảnh chụp trang giấy bị cong, chạy **sau** bước tự xoay
+(ảnh đã thẳng mới được nắn). Bỏ trống thì theo cấu hình server (`OCR_ENGINE_DEWARP`, mặc định bật).
+Chỉ áp dụng cho ảnh (PNG/JPEG/…); PDF, DOCX/PPTX/XLSX và TXT không bị đụng tới. Ảnh chỉ được nắn khi
+đo được trang cong và nắn có lợi; ảnh phẳng giữ nguyên từng byte. Tham số nằm trong fingerprint
+idempotency như `auto_rotate`.
+
 Hỗ trợ PDF, PNG/JPEG/JPG/JP2/WebP/GIF/BMP/TIFF/TIF, DOCX/PPTX/XLSX, TXT.
 Không DOC/PPT/XLS/RTF/ODT; không Office conversion qua LibreOffice.
 Giới hạn: 250 MiB, PDF 200 trang, ảnh 80 megapixel, ảnh nhiều frame bị từ chối.
@@ -86,6 +92,29 @@ artifact. Manifest upload/download không tự lưu vào hệ thống khác; cal
 - `skipped_reason`: `null` (đã dò), `"disabled"`, `"text_layer"` (PDF có text layer ở `auto`),
   `"office"`, `"text_passthrough"`, hoặc `"error: …"`. Lỗi khi dò hướng không làm hỏng job:
   tài liệu được xử lý như khi tắt tính năng.
+
+`manifest.dewarp` ghi lại việc nắn phẳng, `manifest.corrected` mô tả bản đã sửa:
+
+```json
+"dewarp": {
+  "enabled": true, "grid_model_sha256": "125957d5…", "det_model_sha256": "a4319856…",
+  "thresholds": {"d_need": 0.02, "c_min": 15.0, "m_max": 4, "safety_margin": 4, "gain_tol": 0.15, "lost_char_frac": 0.25},
+  "skipped_reason": null, "seconds": 2.16,
+  "pages": [{"page": 1, "applied": true, "reason": "dewarped", "d": 0.391, "c": 28.8, "d_after": 0.001,
+             "margin": 4, "in_size": [3072, 4096], "out_size": [2984, 4096], "seconds": 1.87}]
+},
+"corrected": {"artifact": "corrected.jpg", "rotated_pages": [], "dewarped_pages": [1]}
+```
+
+- `reason`: `dewarped` (đã nắn), `flat` (MinerU không bỏ sót chữ, không cần nắn), `not_curved` (trang
+  không cong, ví dụ chỉ chụp nghiêng), `content_loss` (nắn có thể cắt mất chữ ở mép), `no_gain` (ảnh nắn
+  không tốt hơn). `d`/`d_after`: tỉ lệ chữ bị bỏ sót trước/sau khi nắn; `c`: độ cong (‰).
+- `skipped_reason`: `null`, `"disabled"`, `"not_image"`, `"office"`, `"text_passthrough"`,
+  `"orientation_uncertain"` (không chắc hướng trang nên không nắn), hoặc `"error: …"`. Lỗi khi nắn
+  không làm hỏng job: ảnh được xử lý như khi tắt tính năng.
+- `corrected`: có khi trang được xoay và/hoặc nắn, `null` nếu không đổi gì. Ảnh: `corrected.jpg` (JPEG q95);
+  nếu trang được nắn thì đây đúng từng byte là ảnh MinerU đã OCR, nên bbox trong `content_list.json` khớp
+  với nó. PDF scan có trang bị xoay: `corrected.pdf` (đúng PDF đã đưa vào MinerU). Tải như mọi artifact.
 
 Kiểm tra SHA256/size sau tải artifact. Manifest là completion marker, không có
 manifest “completed” cho OCR lỗi. Kết quả UTF-8 NFC; giữ cấu trúc nội dung MinerU,
