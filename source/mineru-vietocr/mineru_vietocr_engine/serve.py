@@ -18,6 +18,9 @@ def main(argv=None):
     parser.add_argument("--auto-rotate", choices=("on", "off"), default=None,
                         help="Detect and fix pages turned 90/180/270 degrees before OCR (default on; jobs may override). "
                              "Overrides OCR_ENGINE_AUTO_ROTATE.")
+    parser.add_argument("--dewarp", choices=("on", "off"), default=None,
+                        help="Flatten curved page photos after auto-rotate, before OCR (default on; jobs may override). "
+                             "Overrides OCR_ENGINE_DEWARP.")
     args = parser.parse_args(argv)
     os.umask(0o077)
     os.environ["OCR_ENGINE_BUNDLE"] = str(Path(args.bundle_root).resolve())
@@ -27,6 +30,8 @@ def main(argv=None):
         os.environ["OCR_ENGINE_SERVER_FILE_ROOTS"] = os.pathsep.join(str(Path(d).expanduser().resolve()) for d in args.server_files)
     if args.auto_rotate is not None:
         os.environ["OCR_ENGINE_AUTO_ROTATE"] = args.auto_rotate
+    if args.dewarp is not None:
+        os.environ["OCR_ENGINE_DEWARP"] = args.dewarp
     from .settings import Settings
     settings = Settings.from_env()
     import uvicorn

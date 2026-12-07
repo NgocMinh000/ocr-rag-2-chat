@@ -29,7 +29,7 @@ class Store:
                     fingerprint TEXT NOT NULL, document_id TEXT NOT NULL,
                     filename TEXT NOT NULL, suffix TEXT NOT NULL, size INTEGER NOT NULL,
                     input_sha256 TEXT NOT NULL, parse_method TEXT NOT NULL, inspection INTEGER NOT NULL,
-                    auto_rotate INTEGER,
+                    auto_rotate INTEGER, dewarp INTEGER,
                     status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
                     worker_id TEXT, lease_until REAL, result_path TEXT, manifest TEXT,
                     error TEXT, error_code TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,
@@ -42,9 +42,13 @@ class Store:
                 );
             """)
             # Schema 2 adds jobs.auto_rotate (NULL = follow the server setting); upgrade v1 databases in place.
-            if "auto_rotate" not in {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}:
+            # Schema 3 adds jobs.dewarp (same convention).
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "auto_rotate" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN auto_rotate INTEGER")
-            db.execute("PRAGMA user_version=2")
+            if "dewarp" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN dewarp INTEGER")
+            db.execute("PRAGMA user_version=3")
 
     @contextmanager
     def connect(self):
@@ -65,6 +69,7 @@ class Store:
         value = dict(row)
         value["inspection"] = bool(value["inspection"])
         value["auto_rotate"] = None if value.get("auto_rotate") is None else bool(value["auto_rotate"])
+        value["dewarp"] = None if value.get("dewarp") is None else bool(value["dewarp"])
         value["manifest"] = json.loads(value["manifest"]) if value["manifest"] else None
         return value
 
@@ -92,7 +97,7 @@ class Store:
             pending = db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','processing','storing')").fetchone()[0]
             if pending >= max_pending:
                 raise Full("Engine queue is full")
-            fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate")
+            fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "dewarp")
             db.execute("INSERT INTO jobs (" + ",".join(fields) + ",idempotency_key,fingerprint,status,created_at,updated_at) VALUES (" + ",".join("?" for _ in range(len(fields) + 5)) + ")",
                        tuple(job.get(k) for k in fields) + (key, fingerprint, "queued", now, now))
             return self.job(db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()), True

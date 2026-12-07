@@ -47,7 +47,7 @@ async function refreshJob(){if(!selectedJob)return;const id=selectedJob;const jo
   $('job-info').textContent=`${size(job.size)} · ${processor} · ${job.suffix==='.docx'?'Trích xuất DOCX':job.parse_method==='ocr'?'Ép OCR':'Tự động'}${turn.label}${m?` · ${m.duration_seconds}s`:''}`;
   $('job-orientation').textContent=turn.warning;
   $('job-error').classList.toggle('hidden',!job.error);$('job-error').textContent=job.error||'';$('downloads').replaceChildren();$('artifacts').replaceChildren();
-  if(m){link('document.md','Markdown',$('downloads'));link('content_list.json','Content JSON',$('downloads'));link('manifest.json','manifest.json',$('artifacts'));for(const name of Object.keys(m.artifacts)){if(!['document.md','content_list.json'].includes(name)&&!name.startsWith('inspection/'))link(name,name,$('artifacts'));}}
+  if(m){link('document.md','Markdown',$('downloads'));link('content_list.json','Content JSON',$('downloads'));link('manifest.json','manifest.json',$('artifacts'));for(const name of Object.keys(m.artifacts)){if(!['document.md','content_list.json'].includes(name)&&!name.startsWith('inspection/'))link(name,name.startsWith('corrected.')?`Bản đã chỉnh sửa (${name})`:name,$('artifacts'));}}
   $('artifacts').classList.toggle('hidden',!m);await Promise.all([renderTab(),refreshComparison()]);
 }
 async function renderTab(){if(!current)return;const job=current,id=selectedJob,renderingTab=tab;document.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===tab;b.classList.toggle('active',on);b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;if(on)$('content').setAttribute('aria-labelledby',b.id);});
@@ -60,9 +60,11 @@ async function renderTab(){if(!current)return;const job=current,id=selectedJob,r
 function orientationNote(m){
   const o=m?.orientation;if(!o)return{label:'',warning:''};
   const pages=o.pages||[],turned=pages.filter(p=>p.rotated),unsure=pages.filter(p=>p.warning==='uncertain').map(p=>p.page);
-  const label=turned.length===1?` · Đã tự xoay ${turned[0].rotated}°${o.checked_pages>1?` (trang ${turned[0].page})`:''}`:turned.length?` · Đã tự xoay ${turned.length} trang`:'';
+  const flat=m?.corrected?.dewarped_pages?.length?' · Đã nắn phẳng':'';
+  const label=(turned.length===1?` · Đã tự xoay ${turned[0].rotated}°${o.checked_pages>1?` (trang ${turned[0].page})`:''}`:turned.length?` · Đã tự xoay ${turned.length} trang`:'')+flat;
   const warning=[unsure.length?`Không chắc hướng trang ${unsure.join(', ')}: giữ nguyên hướng gốc, kiểm tra lại kết quả trang này.`:'',
-    o.skipped_reason?.startsWith('error')?`Không dò được hướng trang (${o.skipped_reason.slice(7)}); tài liệu được xử lý như khi tắt tự xoay.`:''].filter(Boolean).join(' ');
+    o.skipped_reason?.startsWith('error')?`Không dò được hướng trang (${o.skipped_reason.slice(7)}); tài liệu được xử lý như khi tắt tự xoay.`:'',
+    m?.dewarp?.skipped_reason?.startsWith('error')?`Không nắn phẳng được (${m.dewarp.skipped_reason.slice(7)}); ảnh được xử lý như khi tắt nắn phẳng.`:''].filter(Boolean).join(' ');
   return{label,warning};
 }
 function buildPages(target, mode){
@@ -112,12 +114,12 @@ async function refreshComparison(){
   const id=selectedJob, job=current;if(!job)return;
   $('original-download').href=`/api/jobs/${id}/source`;
   // Reload once the job completes: the engine may have turned pages, and the source pane must match.
-  const sourceKey=`${id}:${(job.manifest?.orientation?.pages||[]).filter(p=>p.rotated).map(p=>`${p.page}/${p.rotated}`).join(',')}`;
+  const sourceKey=`${id}:${(job.manifest?.orientation?.pages||[]).filter(p=>p.rotated).map(p=>`${p.page}/${p.rotated}`).join(',')}:${job.manifest?.corrected?.artifact||''}`;
   if(sourceJob!==sourceKey){
     sourceJob=sourceKey;
     try{const info=await (await api(`/api/jobs/${id}/preview`)).json();if(id!==selectedJob)return;
       sourceInfo=info;
-      if(info.kind==='pdf'){const turnedPages=Object.keys(info.rotations||{});$('source-description').textContent=info.source==='image'?(turnedPages.length?`Ảnh gốc · đã tự xoay ${info.rotations[turnedPages[0]]}° như engine trước khi OCR`:'Ảnh gốc (đã xoay theo EXIF như engine) · không qua OCR'):(turnedPages.length?`Cuộn liên tục toàn bộ trang gốc · trang ${turnedPages.join(', ')} hiển thị theo hướng engine đã tự xoay`:'Cuộn liên tục toàn bộ trang gốc · không qua OCR');$('page-controls').classList.remove('hidden');$('page-jump').replaceChildren();for(let n=1;n<=info.pages;n++)$('page-jump').append(new Option(String(n),String(n)));$('page-count').textContent=`/ ${info.pages}`;$('source-message').textContent='';buildPages($('source-pages'),'source');}
+      if(info.kind==='pdf'){const turnedPages=Object.keys(info.rotations||{});const fixed=info.corrected;$('source-description').textContent=fixed?`Bản đã chỉnh sửa (${[fixed.rotated_pages.length?'đã xoay':'',fixed.dewarped_pages.length?'đã nắn phẳng':''].filter(Boolean).join(', ')}) · đúng ảnh engine đã OCR`:info.source==='image'?(turnedPages.length?`Ảnh gốc · đã tự xoay ${info.rotations[turnedPages[0]]}° như engine trước khi OCR`:'Ảnh gốc (đã xoay theo EXIF như engine) · không qua OCR'):(turnedPages.length?`Cuộn liên tục toàn bộ trang gốc · trang ${turnedPages.join(', ')} hiển thị theo hướng engine đã tự xoay`:'Cuộn liên tục toàn bộ trang gốc · không qua OCR');$('page-controls').classList.remove('hidden');$('page-jump').replaceChildren();for(let n=1;n<=info.pages;n++)$('page-jump').append(new Option(String(n),String(n)));$('page-count').textContent=`/ ${info.pages}`;$('source-message').textContent='';buildPages($('source-pages'),'source');}
       else{$('source-description').textContent='DOCX cuộn liên tục · bố cục có thể khác Word';$('source-text').textContent=info.text;$('source-text').classList.remove('hidden');$('source-message').textContent=info.truncated?'Bản xem trước văn bản giới hạn 1 triệu ký tự.':'';if(info.rich_preview){$('docx-preview').src=`/docx-viewer.html?job=${id}`;$('docx-preview').classList.remove('hidden');$('source-viewport').classList.add('hidden');}}
       renderAnnotations();
     }catch(e){if(id===selectedJob)$('source-message').textContent=e.message;}

@@ -8,6 +8,7 @@ import tempfile
 import time
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import cli, orientation
@@ -16,19 +17,112 @@ from .settings import Settings
 SERVE_VERSION = "1.0.0"
 
 
-def prepare_input(snapshot: Path, suffix: str, parse_method: str, *, read_fn, orienter, auto_rotate: bool):
-    """MinerU input bytes for one document (shared by the server worker and the CLI).
+PDF_IMAGE_DPI = 200  # mineru.utils.pdf_image_tools.DEFAULT_PDF_IMAGE_DPI, used by read_fn for images
 
-    Images become a one-page PDF (EXIF applied) via MinerU's read_fn. Pages that go through OCR are then
-    checked for 90/180/270 degree turns and fixed losslessly through /Rotate (plan: PLAN_AUTO_ROTATE.md).
-    With auto_rotate off the bytes are exactly what read_fn returned.
+
+@dataclass
+class Prepared:
+    """What MinerU parses, plus the reports and the corrected copy kept with the result."""
+    pdf_bytes: bytes
+    orientation: dict
+    dewarp: dict
+    corrected: dict | None = None  # manifest["corrected"]: artifact, rotated_pages, dewarped_pages
+    corrected_bytes: bytes | None = None
+
+
+def load_page_image(snapshot: Path):
+    """The page exactly as MinerU's read_fn sees an image: first frame, EXIF orientation applied, RGB."""
+    from PIL import Image, ImageOps
+
+    with Image.open(snapshot) as image:
+        image = ImageOps.exif_transpose(image) or image
+        return image.convert("RGB") if image.mode != "RGB" else image.copy()
+
+
+def encode_page(image) -> tuple[bytes, bytes]:
+    """(one-page PDF, JPEG) with read_fn's settings; the PDF embeds exactly these JPEG bytes."""
+    import io
+
+    pdf, jpeg = io.BytesIO(), io.BytesIO()
+    image.save(pdf, format="PDF", resolution=PDF_IMAGE_DPI, quality=95, subsampling=0)
+    image.save(jpeg, format="JPEG", quality=95, subsampling=0)
+    return pdf.getvalue(), jpeg.getvalue()
+
+
+def _page_turn(report: dict) -> int | None:
+    """Degrees auto-rotate turned the single page of an image, or None when its orientation is not trusted."""
+    if report["skipped_reason"] not in (None, "disabled"):
+        return None  # orientation failed: the page may be sideways
+    for page in report["pages"]:
+        if page["page"] == 1:
+            return None if page["warning"] else page["rotated"]
+    return 0
+
+
+def prepare_input(snapshot: Path, suffix: str, parse_method: str, *, read_fn, orienter, auto_rotate: bool,
+                  dewarper=None, dewarp: bool = False) -> Prepared:
+    """MinerU input for one document (shared by the server worker and the CLI).
+
+    1. Images become a one-page PDF (EXIF applied) via MinerU's read_fn.
+    2. Auto-rotate (PLAN_AUTO_ROTATE.md): pages that go through OCR are checked for 90/180/270 degree turns
+       and fixed losslessly through /Rotate. With auto_rotate off the bytes are exactly what read_fn returned.
+    3. Dewarp (PLAN_DEWARP.md), images only, on the page as auto-rotate left it: the page is flattened when it
+       is measurably curved and flattening helps. Only then does MinerU get a new PDF, built from the flattened
+       pixels with read_fn's settings; otherwise its input stays exactly as after step 2.
+    Whenever a page was turned or flattened a corrected copy is kept: corrected.jpg for images (for a flattened
+    page byte-identical to the JPEG MinerU parses), corrected.pdf (the PDF MinerU parses) for PDFs.
     """
+    from . import dewarp as dewarp_module
+
     pdf_bytes = read_fn(snapshot, file_suffix="tiff" if suffix == ".tif" else suffix.lstrip("."))
     try:
         reason = orientation.skip_reason(suffix, parse_method, pdf_bytes, enabled=auto_rotate)
     except Exception as exc:  # e.g. classify() failing on an odd PDF: MinerU decides on its own as before
         reason = f"error: {type(exc).__name__}: {exc}"[:300]
-    return orientation.orient_pdf(pdf_bytes, orienter, needs=reason is None, skipped_reason=reason, enabled=auto_rotate)
+    pdf_bytes, orientation_report = orientation.orient_pdf(pdf_bytes, orienter, needs=reason is None,
+                                                           skipped_reason=reason, enabled=auto_rotate)
+    turned_pages = [page["page"] for page in orientation_report["pages"] if page["rotated"]]
+    dewarp_report = dewarp_module.base_report(enabled=dewarp, skipped_reason=dewarp_module.skip_reason(suffix, enabled=dewarp))
+    if suffix not in cli.IMAGE_SUFFIXES:
+        if turned_pages:
+            return Prepared(pdf_bytes, orientation_report, dewarp_report,
+                            dict(artifact="corrected.pdf", rotated_pages=turned_pages, dewarped_pages=[]), pdf_bytes)
+        return Prepared(pdf_bytes, orientation_report, dewarp_report)
+
+    rotated = _page_turn(orientation_report)
+    image = flattened = None
+    if dewarp_report["skipped_reason"] is None:
+        started = time.perf_counter()
+        try:
+            if rotated is None:
+                dewarp_report["skipped_reason"] = "orientation_uncertain"
+            elif dewarper is None:
+                raise RuntimeError("dewarp models unavailable")
+            else:
+                image = load_page_image(snapshot)
+                if rotated:
+                    image = image.rotate(rotated, expand=True)
+                flattened, page = dewarp_module.dewarp_pil(image, dewarper)
+                dewarp_report["pages"] = [page]
+        except Exception as exc:  # dewarp must never fail the document
+            dewarp_report.update(skipped_reason=f"error: {type(exc).__name__}: {exc}"[:300], pages=[])
+            flattened = None
+        dewarp_report["seconds"] = round(time.perf_counter() - started, 3)
+    if flattened is not None:
+        pdf_bytes, jpeg = encode_page(flattened)
+        return Prepared(pdf_bytes, orientation_report, dewarp_report,
+                        dict(artifact="corrected.jpg", rotated_pages=turned_pages, dewarped_pages=[1]), jpeg)
+    if turned_pages and rotated:
+        # MinerU keeps the lossless /Rotate input; the copy shows the same page upright.
+        try:
+            if image is None:
+                image = load_page_image(snapshot).rotate(rotated, expand=True)
+            _, jpeg = encode_page(image)
+            return Prepared(pdf_bytes, orientation_report, dewarp_report,
+                            dict(artifact="corrected.jpg", rotated_pages=turned_pages, dewarped_pages=[]), jpeg)
+        except Exception:
+            pass  # the copy is a convenience; the OCR input is already right
+    return Prepared(pdf_bytes, orientation_report, dewarp_report)
 
 
 class DocumentEngine:
@@ -55,6 +149,14 @@ class DocumentEngine:
         except Exception:
             if settings.auto_rotate:
                 raise
+        # Same rule for dewarp (CPU, onnxruntime; ~1.1 GB RSS while it runs).
+        self.dewarper = None
+        try:
+            from . import dewarp
+            self.dewarper = dewarp.load(settings.bundle, threads=settings.dewarp_threads)
+        except Exception:
+            if settings.dewarp:
+                raise
 
     def details(self):
         import torch
@@ -67,7 +169,16 @@ class DocumentEngine:
                     checkpoint_sha256=cli.VIETOCR_SHA256,
                     window_size=self.settings.window_size, batch_size=self.settings.batch_size,
                     auto_rotate=self.settings.auto_rotate,
-                    orientation_model_sha256=self.orienter.sha256 if self.orienter else None)
+                    orientation_model_sha256=self.orienter.sha256 if self.orienter else None,
+                    dewarp=self.settings.dewarp,
+                    dewarp_grid_model_sha256=self._dewarp_sha("UVDOC_GRID_SHA256"),
+                    dewarp_det_model_sha256=self._dewarp_sha("DET_SHA256"))
+
+    def _dewarp_sha(self, name):
+        if getattr(self, "dewarper", None) is None:
+            return None
+        from . import dewarp
+        return getattr(dewarp, name)
 
     def warmup(self):
         fixture = self.settings.bundle / "examples/mineru_vi_test.png"
@@ -81,6 +192,21 @@ class DocumentEngine:
                 raise RuntimeError("Vietnamese startup acceptance failed: expected exact 5/5 lines")
         if self.orienter is not None:
             self.check_orientation(fixture)
+        if self.dewarper is not None:
+            self.check_dewarp(fixture)
+
+    def check_dewarp(self, fixture: Path):
+        """Startup acceptance for dewarp: the flat fixture is left alone, the same page bent into an arc is flattened."""
+        from . import dewarp
+
+        upright = load_page_image(fixture)
+        out, page = dewarp.dewarp_pil(upright, self.dewarper)
+        if out is not None or page["reason"] != "flat":
+            raise RuntimeError(f"Dewarp startup acceptance failed: flat fixture gave {page['reason']}")
+        out, page = dewarp.dewarp_pil(dewarp.bend(upright), self.dewarper)
+        if out is None or page["d_after"] >= page["d"]:
+            raise RuntimeError(f"Dewarp startup acceptance failed: bent fixture gave {page['reason']} "
+                               f"(D={page['d']}, D'={page['d_after']})")
 
     def check_orientation(self, fixture: Path):
         """Startup acceptance for auto-rotate: the fixture upright, upside down and turned 90 degrees clockwise."""
@@ -101,9 +227,10 @@ class DocumentEngine:
             raise RuntimeError("Orientation startup acceptance failed: corrected pages are not upright")
 
     def process(self, source: Path, destination: Path, *, parse_method="auto", inspection=False, storing=lambda: None,
-                auto_rotate=None):
+                auto_rotate=None, dewarp=None):
         settings = self.settings
         auto_rotate = settings.auto_rotate if auto_rotate is None else bool(auto_rotate)
+        dewarp = settings.dewarp if dewarp is None else bool(dewarp)
         started = time.perf_counter()
         suffix = cli._validate_input(source, settings.max_bytes, settings.max_pages, settings.max_pixels)
         if parse_method not in {"auto", "ocr"}:
@@ -134,21 +261,31 @@ class DocumentEngine:
                     processor, effective_method = "text_passthrough", None
                     orientation_report = orientation.base_report(
                         enabled=auto_rotate, skipped_reason=orientation.skip_reason(suffix, "auto", None, enabled=auto_rotate))
+                    from . import dewarp as dewarp_module
+                    dewarp_report = dewarp_module.base_report(
+                        enabled=dewarp, skipped_reason=dewarp_module.skip_reason(suffix, enabled=dewarp))
+                    corrected = None
                     artifacts = {name: dict(sha256=cli.sha256_file(final / name), size=(final / name).stat().st_size) for name in ("document.md", "content_list.json")}
                     storing()
                 else:
                     raw = work / "raw"
                     effective_method = "ocr" if suffix in cli.IMAGE_SUFFIXES else parse_method
-                    pdf_bytes, orientation_report = prepare_input(snapshot, suffix, effective_method, read_fn=self.read_fn,
-                                                                  orienter=self.orienter, auto_rotate=auto_rotate)
+                    prepared = prepare_input(snapshot, suffix, effective_method, read_fn=self.read_fn,
+                                             orienter=self.orienter, auto_rotate=auto_rotate,
+                                             dewarper=getattr(self, "dewarper", None), dewarp=dewarp)
+                    orientation_report, dewarp_report, corrected = prepared.orientation, prepared.dewarp, prepared.corrected
                     self.do_parse(output_dir=str(raw), pdf_file_names=["document"],
-                                  pdf_bytes_list=[pdf_bytes],
+                                  pdf_bytes_list=[prepared.pdf_bytes],
                                   p_lang_list=["vi"], backend="pipeline", parse_method=effective_method,
                                   formula_enable=True, table_enable=True, f_draw_layout_bbox=inspection,
                                   f_draw_span_bbox=inspection, f_dump_md=True, f_dump_middle_json=False,
                                   f_dump_model_output=False, f_dump_orig_pdf=False, f_dump_content_list=True)
                     storing()
                     artifacts = cli._extract_artifacts(raw, final)
+                    if corrected:
+                        (final / corrected["artifact"]).write_bytes(prepared.corrected_bytes)
+                        artifacts[corrected["artifact"]] = dict(sha256=cli.sha256_file(final / corrected["artifact"]),
+                                                                size=len(prepared.corrected_bytes))
                     processor = "office_native" if suffix in {".docx", ".pptx", ".xlsx"} else "mineru_pipeline"
                     if processor == "office_native":
                         effective_method = None
@@ -167,6 +304,7 @@ class DocumentEngine:
                 manifest = dict(schema_version=1, input=dict(name=source.name, sha256=cli.sha256_file(snapshot), size=snapshot.stat().st_size),
                                 engine={**self.details(), "table_enable": True, "formula_enable": True},
                                 processor=processor, parse_method=effective_method, orientation=orientation_report,
+                                dewarp=dewarp_report, corrected=corrected,
                                 duration_seconds=round(time.perf_counter() - started, 3), artifacts=artifacts)
                 marker = final / "manifest.json"
                 marker.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

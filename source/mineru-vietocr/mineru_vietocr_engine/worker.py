@@ -83,7 +83,7 @@ def main():
                                 logger.info("job_id={} document_id={} attempt={} worker_id={}", job["id"], job["document_id"], job["attempt"], worker_id)
                                 manifest = engine.process(source, output,
                                                           parse_method=job["parse_method"], inspection=job["inspection"],
-                                                          auto_rotate=job.get("auto_rotate"),
+                                                          auto_rotate=job.get("auto_rotate"), dewarp=job.get("dewarp"),
                                                           storing=lambda: store.storing(job["id"], worker_id))
                         finally:
                             logger.remove(sink)

@@ -65,6 +65,8 @@ def create_app(settings: Settings, *, supervise=True):
                                "OCR_ENGINE_AUTO_ROTATE": "on" if settings.auto_rotate else "off",
                                "OCR_ENGINE_AUTO_ROTATE_MIN_CONF": str(settings.auto_rotate_min_conf),
                                "OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN": str(settings.auto_rotate_min_margin),
+                               "OCR_ENGINE_DEWARP": "on" if settings.dewarp else "off",
+                               "OCR_ENGINE_DEWARP_THREADS": str(settings.dewarp_threads),
                                "OCR_ENGINE_ALLOWED_HOSTS": ",".join(settings.allowed_hosts),
                                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
                 with (settings.data / "worker.log").open("ab") as log:
@@ -156,7 +158,7 @@ def create_app(settings: Settings, *, supervise=True):
         return job
 
     def public(job, manifest=True):
-        fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "status", "attempt",
+        fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "dewarp", "status", "attempt",
                   "error", "error_code", "created_at", "updated_at", "started_at", "finished_at")
         result = {key: job[key] for key in fields}
         result["job_id"] = job["id"]
@@ -209,8 +211,9 @@ def create_app(settings: Settings, *, supervise=True):
     @app.post("/v1/ocr/jobs", status_code=202)
     @app.post("/api/jobs", status_code=202, include_in_schema=False)
     async def submit(request: Request, filename: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
-                     auto_rotate: bool | None = Query(None, description="Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting")):
-        return await accept_job(request, filename, document_id, parse_method, inspection, request.stream(), auto_rotate)
+                     auto_rotate: bool | None = Query(None, description="Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting"),
+                     dewarp: bool | None = Query(None, description="Flatten curved page photos (images only, after auto-rotate) before OCR; omit to follow the server setting")):
+        return await accept_job(request, filename, document_id, parse_method, inspection, request.stream(), auto_rotate, dewarp)
 
     def server_path(raw: str, *, kind: str):
         """Resolve a user-supplied server path; it must stay inside a configured root."""
@@ -270,7 +273,7 @@ def create_app(settings: Settings, *, supervise=True):
 
     @app.post("/api/jobs/from-server", status_code=202, include_in_schema=False)
     async def submit_server_file(request: Request, path: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
-                                 auto_rotate: bool | None = None):
+                                 auto_rotate: bool | None = None, dewarp: bool | None = None):
         source = server_path(path, kind="file")
         if source.stat().st_size > settings.max_bytes:
             raise HTTPException(413, "Document exceeds maximum file size")
@@ -280,12 +283,12 @@ def create_app(settings: Settings, *, supervise=True):
                 while chunk := await asyncio.to_thread(stream.read, 1024 * 1024):
                     yield chunk
         try:
-            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks(), auto_rotate)
+            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks(), auto_rotate, dewarp)
         except PermissionError:
             raise HTTPException(403, "Không có quyền đọc file này")
 
     async def accept_job(request: Request, filename: str, document_id: str, parse_method: str, inspection: bool, chunks,
-                         auto_rotate: bool | None = None):
+                         auto_rotate: bool | None = None, dewarp: bool | None = None):
         if health_details()["status"] != "ready":
             raise HTTPException(503, "Engine chưa sẵn sàng; kiểm tra /health/ready và worker.log")
         if not filename or len(filename) > 240 or any(c in filename for c in ("/", "\\")) or any(ord(c) < 32 for c in filename):
@@ -336,9 +339,11 @@ def create_app(settings: Settings, *, supervise=True):
                            inspection=inspection, input_sha256=digest.hexdigest())
             if auto_rotate is not None:  # absent keeps fingerprints of requests made before this option existed
                 options["auto_rotate"] = auto_rotate
+            if dewarp is not None:
+                options["dewarp"] = dewarp
             fingerprint = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
             job = dict(id=job_id, document_id=document_id or job_id, filename=filename, suffix=suffix, size=size,
-                       input_sha256=digest.hexdigest(), parse_method=parse_method, inspection=inspection, auto_rotate=auto_rotate)
+                       input_sha256=digest.hexdigest(), parse_method=parse_method, inspection=inspection, auto_rotate=auto_rotate, dewarp=dewarp)
             saved, created = store.create(job, key, fingerprint, settings.max_pending)
             accepted = created
             return JSONResponse(public(saved), status_code=202 if created else 200, headers={"Location": f"/v1/ocr/jobs/{saved['id']}"})
@@ -428,13 +433,26 @@ def create_app(settings: Settings, *, supervise=True):
                 rotations[page] = angle
         return rotations
 
+    def corrected_image(job):
+        """corrected.jpg of a finished image job (turned and/or flattened page the engine OCR'd), else None."""
+        corrected = (job.get("manifest") or {}).get("corrected") or {}
+        if job["status"] != "completed" or corrected.get("artifact") != "corrected.jpg":
+            return None
+        path = result_directory(job) / "corrected.jpg"
+        return path if path.is_file() and not path.is_symlink() else None
+
     async def preview_file(job, page=None, mode="source", rotate=0):
         folder = jobs_root / job["id"]
         cache = folder / "preview"
         cache.mkdir(mode=0o700, exist_ok=True)
+        corrected = corrected_image(job) if mode == "source" else None
+        if corrected:
+            mode, rotate = "corrected", 0  # own cache names: never serve the as-uploaded page cached earlier
         # The angle is part of the cache name: never serve an unrotated image cached before the job finished.
         target = cache / (f"{mode}.json" if page is None else f"{mode}-{page}.png" if not rotate else f"{mode}-{page}-r{rotate}.png")
-        if mode == "source":
+        if corrected:
+            source = corrected
+        elif mode == "source":
             source = folder / ("source" + job["suffix"])
         else:
             source = result_directory(job) / "inspection" / f"{mode}.pdf"
@@ -468,6 +486,11 @@ def create_app(settings: Settings, *, supervise=True):
         if job["suffix"] not in {".pdf", ".docx"} | IMAGE_SUFFIXES:
             raise HTTPException(415, "Web source preview supports PDF, DOCX and images")
         info = json.loads((await preview_file(job)).read_text(encoding="utf-8"))
+        if corrected_image(job):
+            # The corrected copy is already upright (and flattened): it is exactly the page MinerU read.
+            corrected = job["manifest"]["corrected"]
+            return {**info, "rotations": {}, "corrected": {"rotated_pages": corrected.get("rotated_pages") or [],
+                                                           "dewarped_pages": corrected.get("dewarped_pages") or []}}
         rotations = source_rotations(job)
         if info.get("kind") == "pdf":
             # Show pages the way the engine OCR'd them, so the source lines up with the layout/span pages.
@@ -486,7 +509,7 @@ def create_app(settings: Settings, *, supervise=True):
         info = json.loads((await preview_file(job, mode=mode)).read_text(encoding="utf-8"))
         if page > info["pages"]:
             raise HTTPException(404, "Page not found")
-        rotate = source_rotations(job).get(page, 0) if mode == "source" else 0
+        rotate = source_rotations(job).get(page, 0) if mode == "source" and not corrected_image(job) else 0
         return FileResponse(await preview_file(job, page, mode, rotate), media_type="image/png")
 
     def inspection_index(job_id):

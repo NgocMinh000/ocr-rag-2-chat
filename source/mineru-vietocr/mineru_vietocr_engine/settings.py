@@ -28,11 +28,14 @@ class Settings:
     auto_rotate: bool = True
     auto_rotate_min_conf: float = 0.6
     auto_rotate_min_margin: float = 0.3
+    # Flatten curved page photos after auto-rotate, before OCR (default for jobs without dewarp). CPU/onnxruntime.
+    dewarp: bool = True
+    dewarp_threads: int = 4
 
     def __post_init__(self):
         if not self.device.startswith("cuda"):
             raise ValueError("Serving requires an NVIDIA CUDA GPU")
-        for field in ("batch_size", "window_size", "max_pending", "max_bytes", "max_pages", "max_pixels", "job_timeout", "startup_timeout"):
+        for field in ("batch_size", "window_size", "dewarp_threads", "max_pending", "max_bytes", "max_pages", "max_pixels", "job_timeout", "startup_timeout"):
             if getattr(self, field) <= 0:
                 raise ValueError(f"{field} must be positive")
         if not self.allowed_hosts:
@@ -68,6 +71,8 @@ class Settings:
             auto_rotate=parse_switch(os.getenv("OCR_ENGINE_AUTO_ROTATE", "on"), "OCR_ENGINE_AUTO_ROTATE"),
             auto_rotate_min_conf=float(os.getenv("OCR_ENGINE_AUTO_ROTATE_MIN_CONF", "0.6")),
             auto_rotate_min_margin=float(os.getenv("OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN", "0.3")),
+            dewarp=parse_switch(os.getenv("OCR_ENGINE_DEWARP", "on"), "OCR_ENGINE_DEWARP"),
+            dewarp_threads=int(os.getenv("OCR_ENGINE_DEWARP_THREADS", "4")),
         )
 
 

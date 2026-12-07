@@ -221,6 +221,18 @@ def _orienter(bundle: Path, required: bool):
         return None
 
 
+def _dewarper(bundle: Path, required: bool):
+    """Dewarper (CPU, onnxruntime) from models-extra/dewarp; threads follow OCR_ENGINE_DEWARP_THREADS like the server."""
+    try:
+        from . import dewarp
+
+        return dewarp.load(bundle, threads=int(os.environ.get("OCR_ENGINE_DEWARP_THREADS", "4")))
+    except (OSError, RuntimeError, ValueError, ImportError):
+        if required:
+            raise
+        return None
+
+
 def _run(args: argparse.Namespace) -> int:
     bundle, model_dir, weights = _paths(args)
     verify_assets(model_dir, weights, args.weights_sha256)
@@ -232,6 +244,8 @@ def _run(args: argparse.Namespace) -> int:
     # Text and Office inputs never go through OCR: no model needed for them.
     needs_model = auto_rotate and suffix not in {".txt", ".docx", ".pptx", ".xlsx"}
     orienter = _orienter(bundle, required=True) if needs_model else None
+    dewarp_on = args.dewarp == "on"
+    dewarper = _dewarper(bundle, required=True) if dewarp_on and suffix in IMAGE_SUFFIXES else None
     destination = Path(args.output).expanduser().absolute()
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"output already exists: {destination}")
@@ -260,14 +274,20 @@ def _run(args: argparse.Namespace) -> int:
 
             orientation_report = orientation.base_report(
                 enabled=auto_rotate, skipped_reason=orientation.skip_reason(suffix, "auto", None, enabled=auto_rotate))
+            from . import dewarp
+
+            dewarp_report = dewarp.base_report(enabled=dewarp_on, skipped_reason=dewarp.skip_reason(suffix, enabled=dewarp_on))
+            corrected = None
         else:
             from mineru.cli.common import do_parse, read_fn
             from .runtime import prepare_input
 
             effective_method = "ocr" if suffix in IMAGE_SUFFIXES else args.parse_method
             raw = work / "raw"
-            pdf_bytes, orientation_report = prepare_input(snapshot, suffix, effective_method, read_fn=read_fn,
-                                                          orienter=orienter, auto_rotate=auto_rotate)
+            prepared = prepare_input(snapshot, suffix, effective_method, read_fn=read_fn, orienter=orienter,
+                                     auto_rotate=auto_rotate, dewarper=dewarper, dewarp=dewarp_on)
+            pdf_bytes, orientation_report = prepared.pdf_bytes, prepared.orientation
+            dewarp_report, corrected = prepared.dewarp, prepared.corrected
             do_parse(
                 output_dir=str(raw),
                 pdf_file_names=["document"],
@@ -286,6 +306,10 @@ def _run(args: argparse.Namespace) -> int:
                 f_dump_content_list=True,
             )
             artifacts = _extract_artifacts(raw, final)
+            if corrected:
+                (final / corrected["artifact"]).write_bytes(prepared.corrected_bytes)
+                artifacts[corrected["artifact"]] = {"sha256": sha256_file(final / corrected["artifact"]),
+                                                    "size": len(prepared.corrected_bytes)}
             processor = "office_native" if suffix in {".docx", ".pptx", ".xlsx"} else "mineru_pipeline"
             if processor == "office_native":
                 effective_method = None
@@ -296,6 +320,8 @@ def _run(args: argparse.Namespace) -> int:
             "processor": processor,
             "parse_method": effective_method,
             "orientation": orientation_report,
+            "dewarp": dewarp_report,
+            "corrected": corrected,
             "duration_seconds": round(time.perf_counter() - started, 3),
             "artifacts": artifacts,
         }
@@ -303,6 +329,10 @@ def _run(args: argparse.Namespace) -> int:
         os.replace(final, destination)
     print(json.dumps({"status": "completed", "output": str(destination), "manifest": str(destination / "manifest.json")}, ensure_ascii=False))
     return 0
+
+
+def _dewarp_dir(bundle: Path) -> Path:
+    return Path(bundle) / "models-extra/dewarp"
 
 
 def _doctor(args: argparse.Namespace) -> int:
@@ -323,6 +353,16 @@ def _doctor(args: argparse.Namespace) -> int:
         orienter.decide_image(Image.new("RGB", (448, 448), "white"))  # one real onnxruntime pass
     orientation_details = {"auto_rotate": rotate_default, "orientation_model": str(orientation.model_path(bundle)),
                            "orientation_model_sha256": orienter.sha256 if orienter else None}
+    dewarp_default = parse_switch(os.environ.get("OCR_ENGINE_DEWARP", "on"), "OCR_ENGINE_DEWARP")
+    dewarper = _dewarper(bundle, required=dewarp_default)
+    if dewarper is not None:
+        from PIL import Image
+
+        from . import dewarp
+
+        dewarp.dewarp_pil(Image.new("RGB", (480, 640), "white"), dewarper)  # one real onnxruntime pass
+    orientation_details.update(dewarp=dewarp_default, dewarp_models=str(_dewarp_dir(bundle)),
+                               dewarp_models_verified=dewarper is not None)
     details = {"status": "ready", "bundle_root": str(bundle), "models": str(model_dir), "checkpoint": str(weights), "device": device, "gpu": torch.cuda.get_device_name(gpu_index) if device.startswith("cuda") else None, "python": sys.version.split()[0], "torch": torch.__version__, "mineru": _version("mineru"), "vietocr": _version("vietocr"), **orientation_details}
     print(json.dumps(details, ensure_ascii=False))
     return 0
@@ -346,6 +386,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--debug", action="store_true")
     run.add_argument("--auto-rotate", choices=("on", "off"), default="on",
                      help="Detect and fix pages turned 90/180/270 degrees before OCR (default on)")
+    run.add_argument("--dewarp", choices=("on", "off"), default="on",
+                     help="Flatten curved page photos after auto-rotate, before OCR (images only; default on)")
     run.add_argument("--max-bytes", type=int, default=250 * 1024 * 1024)
     run.add_argument("--max-pages", type=int, default=200)
     run.add_argument("--max-pixels", type=int, default=80_000_000)

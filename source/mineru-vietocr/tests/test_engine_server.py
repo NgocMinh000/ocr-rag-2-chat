@@ -441,10 +441,10 @@ def test_store_migrates_v1_database(settings):
         PRAGMA user_version=1;""")
     db.close()
     store = Store(settings.data)
-    assert store.get("a")["auto_rotate"] is None
+    assert store.get("a")["auto_rotate"] is None and store.get("a")["dewarp"] is None
     Store(settings.data)  # idempotent
     with store.connect() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_parse_switch_and_env(monkeypatch, tmp_path):
@@ -507,3 +507,187 @@ def test_source_preview_follows_engine_rotation(settings):
             assert png.size == (200, 400) and png.getpixel((0, 399))[:3] == (255, 0, 0)
         cache = settings.data / "jobs" / job["id"] / "preview"
         assert (cache / "source-1.png").is_file() and (cache / "source-1-r90.png").is_file()
+
+
+# ---------------- dewarp (PLAN_DEWARP.md section 6.2) ----------------
+import numpy as np
+
+
+class StubDewarper:
+    """Dewarper.run stand-in: records the BGR page it gets; 'flattens' by cropping 10 px when told to."""
+
+    def __init__(self, flatten=False, error=None):
+        self.flatten, self.error, self.seen = flatten, error, []
+
+    def run(self, img, mode):
+        self.seen.append(img.shape)
+        if self.error:
+            raise self.error
+        if not self.flatten:
+            return None, dict(reason="flat", d=0.0)
+        out = np.ascontiguousarray(img[10:-10, 10:-10])
+        return out, dict(reason="dewarped", d=0.3, c=25.0, d_after=0.01, margin=4, out_size=[out.shape[1], out.shape[0]])
+
+
+def dewarp_engine(settings, monkeypatch, dewarper, decision=None, suffix=".png"):
+    upright = orientation.Decision(0, 0.9, (0.9, 0.03, 0.03, 0.04))
+    engine, source, calls = stub_engine(settings, monkeypatch, StubOrienter(decision or upright), suffix)
+    engine.dewarper = dewarper
+    return engine, source, calls
+
+
+def jpeg_in(pdf_bytes):
+    start = pdf_bytes.index(b"\xff\xd8\xff")
+    return pdf_bytes[start:pdf_bytes.index(b"\xff\xd9", start) + 2]
+
+
+def test_curved_image_is_flattened_and_parsed_from_the_corrected_copy(settings, monkeypatch):
+    stub = StubDewarper(flatten=True)
+    engine, source, calls = dewarp_engine(settings, monkeypatch, stub)
+    manifest = engine.process(source, settings.data / "result")
+    parsed = calls[0]["pdf_bytes_list"][0]
+    assert parsed != image_to_pdf(source) and stub.seen == [(200, 300, 3)]
+    copy = (settings.data / "result/corrected.jpg").read_bytes()
+    assert jpeg_in(parsed) == copy  # MinerU parses exactly the kept copy
+    with Image.open(io.BytesIO(copy)) as image:
+        assert image.size == (280, 180)
+    assert manifest["corrected"] == {"artifact": "corrected.jpg", "rotated_pages": [], "dewarped_pages": [1]}
+    assert manifest["artifacts"]["corrected.jpg"]["size"] == len(copy)
+    report = manifest["dewarp"]
+    assert report["enabled"] is True and report["skipped_reason"] is None and report["thresholds"]["gain_tol"] == 0.15
+    assert report["pages"][0]["reason"] == "dewarped" and report["pages"][0]["applied"] is True
+
+
+def test_turned_and_curved_photo_is_rotated_before_dewarp(settings, monkeypatch):
+    stub = StubDewarper(flatten=True)
+    turned = orientation.Decision(90, 0.91, (0.02, 0.91, 0.03, 0.04))
+    engine, source, calls = dewarp_engine(settings, monkeypatch, stub, turned)
+    manifest = engine.process(source, settings.data / "result")
+    assert stub.seen == [(300, 200, 3)]  # 300x200 landscape turned upright before flattening
+    assert page_rotations(calls[0]["pdf_bytes_list"][0]) == [0]  # pixels already upright, no /Rotate left
+    assert manifest["orientation"]["pages"][0]["rotated"] == 90
+    assert manifest["corrected"] == {"artifact": "corrected.jpg", "rotated_pages": [1], "dewarped_pages": [1]}
+    with Image.open(settings.data / "result/corrected.jpg") as image:
+        assert image.size == (180, 280)
+
+
+def test_flat_image_keeps_read_fn_bytes_and_no_copy(settings, monkeypatch):
+    stub = StubDewarper()
+    engine, source, calls = dewarp_engine(settings, monkeypatch, stub)
+    manifest = engine.process(source, settings.data / "result")
+    assert calls[0]["pdf_bytes_list"][0] == image_to_pdf(source) and stub.seen
+    assert manifest["corrected"] is None and "corrected.jpg" not in manifest["artifacts"]
+    assert manifest["dewarp"]["pages"][0]["reason"] == "flat"
+    assert not (settings.data / "result/corrected.jpg").exists()
+
+
+def test_turned_flat_photo_keeps_rotate_input_and_saves_upright_copy(settings, monkeypatch):
+    turned = orientation.Decision(180, 0.91, (0.02, 0.03, 0.91, 0.04))
+    engine, source, calls = dewarp_engine(settings, monkeypatch, StubDewarper(), turned)
+    manifest = engine.process(source, settings.data / "result")
+    assert page_rotations(calls[0]["pdf_bytes_list"][0]) == [180]  # unchanged from auto-rotate alone
+    assert manifest["corrected"] == {"artifact": "corrected.jpg", "rotated_pages": [1], "dewarped_pages": []}
+    with Image.open(settings.data / "result/corrected.jpg") as image:
+        assert image.size == (300, 200)
+    # Same with dewarp off: the copy is kept, the OCR input is what auto-rotate alone produced.
+    manifest = engine.process(source, settings.data / "result-off", dewarp=False)
+    assert manifest["dewarp"]["skipped_reason"] == "disabled" and manifest["corrected"]["dewarped_pages"] == []
+
+
+def test_uncertain_orientation_skips_dewarp(settings, monkeypatch):
+    stub = StubDewarper(flatten=True)
+    unsure = orientation.Decision(0, 0.5, (0.5, 0.4, 0.05, 0.05), warning="uncertain")
+    engine, source, calls = dewarp_engine(settings, monkeypatch, stub, unsure)
+    manifest = engine.process(source, settings.data / "result")
+    assert stub.seen == [] and manifest["dewarp"]["skipped_reason"] == "orientation_uncertain"
+    assert calls[0]["pdf_bytes_list"][0] == image_to_pdf(source) and manifest["corrected"] is None
+    # Auto-rotate off: the user vouches for the orientation, dewarp still runs.
+    manifest = engine.process(source, settings.data / "result-2", auto_rotate=False)
+    assert stub.seen == [(200, 300, 3)] and manifest["corrected"]["dewarped_pages"] == [1]
+
+
+def test_dewarp_disabled_or_failing_leaves_input_unchanged(settings, monkeypatch):
+    stub = StubDewarper(flatten=True)
+    engine, source, calls = dewarp_engine(settings, monkeypatch, stub)
+    manifest = engine.process(source, settings.data / "result", dewarp=False)
+    assert stub.seen == [] and manifest["dewarp"]["enabled"] is False and manifest["dewarp"]["skipped_reason"] == "disabled"
+    assert calls[0]["pdf_bytes_list"][0] == image_to_pdf(source)
+    engine.settings = replace(settings, dewarp=False)
+    assert engine.process(source, settings.data / "result-2")["dewarp"]["skipped_reason"] == "disabled"
+    assert engine.process(source, settings.data / "result-3", dewarp=True)["corrected"]["dewarped_pages"] == [1]
+    engine.settings = settings
+    engine.dewarper = StubDewarper(error=RuntimeError("onnxruntime exploded"))
+    manifest = engine.process(source, settings.data / "result-4")
+    assert manifest["dewarp"]["skipped_reason"].startswith("error") and manifest["corrected"] is None
+    assert calls[-1]["pdf_bytes_list"][0] == image_to_pdf(source)
+    engine.dewarper = None
+    assert engine.process(source, settings.data / "result-5")["dewarp"]["skipped_reason"].startswith("error")
+
+
+def test_pdf_is_never_dewarped_and_turned_pdf_keeps_corrected_pdf(settings, monkeypatch):
+    stub = StubDewarper(flatten=True)
+    turned = orientation.Decision(180, 0.91, (0.02, 0.03, 0.91, 0.04))
+    engine, source, calls = dewarp_engine(settings, monkeypatch, stub, turned, suffix=".pdf")
+    manifest = engine.process(source, settings.data / "result", parse_method="ocr")
+    assert stub.seen == [] and manifest["dewarp"]["skipped_reason"] == "not_image"
+    parsed = calls[0]["pdf_bytes_list"][0]
+    assert page_rotations(parsed) == [180] and (settings.data / "result/corrected.pdf").read_bytes() == parsed
+    assert manifest["corrected"] == {"artifact": "corrected.pdf", "rotated_pages": [1], "dewarped_pages": []}
+
+
+def test_dewarp_idempotency_public_field_and_env(client, monkeypatch):
+    first = submit(client, dewarp="false")
+    assert first.status_code == 202 and first.json()["dewarp"] is False
+    assert submit(client, dewarp="false").status_code == 200
+    assert submit(client, dewarp="true").status_code == 409
+    assert submit(client).status_code == 409
+    plain = submit(client, key="document-2")
+    assert plain.status_code == 202 and plain.json()["dewarp"] is None
+    monkeypatch.setenv("OCR_ENGINE_DEWARP", "off")
+    monkeypatch.setenv("OCR_ENGINE_DEWARP_THREADS", "2")
+    value = Settings.from_env()
+    assert value.dewarp is False and value.dewarp_threads == 2
+    monkeypatch.delenv("OCR_ENGINE_DEWARP")
+    assert Settings.from_env().dewarp is True  # default on
+
+
+def test_source_preview_shows_corrected_copy_once_finished(settings):
+    app = create_app(replace(settings, max_bytes=1024 * 1024), supervise=False)
+    app.state.store.heartbeat("test", "ready", {})
+    with TestClient(app) as c:
+        buffer = io.BytesIO()
+        Image.new("RGB", (400, 200), "white").save(buffer, format="PNG")
+        job = c.post("/v1/ocr/jobs", params={"filename": "photo.png"}, content=buffer.getvalue(),
+                     headers={"Idempotency-Key": "flat", "Content-Type": "application/octet-stream"}).json()
+        assert c.get(f"/api/jobs/{job['id']}/preview").json()["sizes"] == [[400, 200]]
+        store = app.state.store
+        store.claim("test")
+        result = settings.data / "jobs" / job["id"] / "attempt-1/result"
+        result.mkdir(parents=True)
+        Image.new("RGB", (180, 380), (0, 0, 255)).save(result / "corrected.jpg", quality=95)
+        report = orientation.base_report(enabled=True)
+        report["pages"] = [{"page": 1, "rotated": 90, "confidence": 0.9, "probs": {}, "warning": None}]
+        corrected = {"artifact": "corrected.jpg", "rotated_pages": [1], "dewarped_pages": [1]}
+        store.finish(job["id"], "test", status="completed", result_path=result.relative_to(settings.data).as_posix(),
+                     manifest={"artifacts": {"corrected.jpg": {}}, "orientation": report, "corrected": corrected})
+        info = c.get(f"/api/jobs/{job['id']}/preview").json()
+        assert info["sizes"] == [[180, 380]] and info["rotations"] == {}
+        assert info["corrected"] == {"rotated_pages": [1], "dewarped_pages": [1]}
+        page = c.get(f"/api/jobs/{job['id']}/pages/1")
+        with Image.open(io.BytesIO(page.content)) as png:
+            assert png.size == (180, 380) and png.getpixel((5, 5))[2] > 200  # the copy, not a re-turned upload
+        assert c.get(f"/v1/ocr/jobs/{job['id']}/artifacts/corrected.jpg").status_code == 200
+
+
+@pytest.mark.model
+def test_warmup_dewarp_check_with_real_models(settings):
+    from mineru_vietocr_engine import dewarp
+    if not (dewarp.model_dir(BUNDLE) / dewarp.GRID_MODEL_NAME).is_file():
+        pytest.skip("dewarp models not installed")
+    fixture = Path(__file__).resolve().parents[1] / "examples/mineru_vi_test.png"
+    engine = DocumentEngine.__new__(DocumentEngine)
+    engine.dewarper = dewarp.load(BUNDLE)
+    engine.check_dewarp(fixture)
+    engine.dewarper = StubDewarper(flatten=True)  # would flatten the flat fixture: must block readiness
+    with pytest.raises(RuntimeError, match="Dewarp startup"):
+        engine.check_dewarp(fixture)
