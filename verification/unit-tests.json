@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "returncode": 0,
-  "elapsed_seconds": 10.974,
+  "elapsed_seconds": 10.851,
   "test_files": [
     "tests/test_engine_server.py",
     "tests/test_portable_engine.py",

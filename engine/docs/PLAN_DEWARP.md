@@ -5,6 +5,7 @@ chạy trước và kết quả của nó là đầu vào của bước nắn; m
 Kiểm tra web bằng mắt trên trình duyệt còn chờ người dùng. Nhánh: `server-v100`, đặt trên commit auto-rotate `6f8e980`.
 Các điểm triển khai khác với bản plan ban đầu: mục 9.
 Bổ sung 2026-12-08: **nắn 2 lượt** (bước [7], mục 3.2 và 6.5) cho ảnh lượt 1 còn sót cong cục bộ.
+Bổ sung 2026-12-08: ngưỡng det OCR khối text **0.3** (MinerU gốc 0.5, mục 6.6) cho ảnh chụp mờ/bóng.
 Module gốc và kết quả đánh giá độc lập: `/home/minhdn/ai/mineru-vietocr-dewarp` (`docs/RESULTS.md`,
 `docs/THRESHOLDS.md`).
 
@@ -319,6 +320,31 @@ lượt `E2E2` so với `E2E` ở mục 6.4):
 - Không thêm ngưỡng riêng để loại report_30 bend-out: D′ sau lượt 1 của nó (0.031) gần bằng exampaper_1 (0.038,
   +5.0 điểm), chỉ 7 ảnh thì không đủ để chọn ngưỡng.
 
+### 6.6 Ngưỡng det OCR 0.3 cho ảnh mờ/bóng (2026-12-08)
+
+**Vấn đề.** Nhóm ảnh đã phẳng nhưng vẫn khó đọc (mục 6.5) mất chữ vì det OCR của MinerU bỏ các dòng có điểm box
+< `det_db_box_thresh` = 0.5 (đúng phần D đo). Thử khử bóng (chia nền) và cắt + phóng to vùng chữ trên 8 ảnh khó: không
+tăng điểm. Hạ ngưỡng nhận dạng (`OcrConfidence.min_confidence` 0.5 → 0.3): không đổi gì.
+
+**Cách làm.** Ngưỡng box của det OCR cho khối text: 0.5 → **0.3**, sửa trong bản MinerU đóng gói
+(`mineru/backend/pipeline/model_init.py`, `TEXT_DET_DB_BOX_THRESH`), đổi được bằng `MINERU_OCR_DET_DB_BOX_THRESH`.
+OCR bảng truyền 0.5 riêng nên không đổi. Ngưỡng nhị phân hoá DB là 0.3 nên 0.2 cho kết quả như 0.3.
+
+**Kết quả** (server, nắn 2 lượt; lab `runs/OCR100-b3`, `runs/CLEAN-b3`, `scripts/compare_clean.py`):
+
+| Tập | 0.5 | 0.3 |
+|---|---|---|
+| 8 ảnh khó (mờ, bóng, chữ nhỏ) | 84.7 | 87.1 |
+| 50 ảnh cong (B) | 85.4 | **89.0** (9 ảnh tăng > 2 điểm, 0 ảnh giảm > 2; slide_8 → 100) |
+| 29 ảnh chụp phẳng (P) | 81.5 | 82.1 |
+| 20 trang số test (D) | 90.4 | 90.4 (giống hệt từng byte 20/20) |
+| Precision B | 0.909 | 0.900 |
+| 20 trang số calib | 90.04 | 90.02 (18/20 giống hệt; textbook_42 mất 2 từ, 91.3 → 90.7) |
+| 10 PDF, 173 trang, ép OCR toàn trang; F1 so với lớp text | 88.73 | 88.73 (161/173 trang giống hệt; nhiều nhất −6/848 từ) |
+| Thời gian job | | khoảng +2 % |
+
+PDF có lớp text chạy `parse_method=auto` lấy chữ trực tiếp, không qua det OCR, nên không chịu ảnh hưởng.
+
 ## 7. Rủi ro và cách xử lý
 
 | Rủi ro | Cách xử lý |
@@ -330,6 +356,7 @@ lượt `E2E2` so với `E2E` ở mục 6.4):
 | Worker tốn thêm ~1.1 GB RAM và ~2 s CPU mỗi ảnh cong | Chấp nhận; tắt bằng `OCR_ENGINE_DEWARP=off` nếu máy thiếu RAM |
 | Ảnh vừa nghiêng phối cảnh vừa cong | UVDoc xử lý được một phần; phối cảnh thuần không được nắn (`not_curved`) |
 | Lượt 2 lề 1 ô cắt chữ ở mép | Lượt 2 vẫn qua cổng mất chữ [3] (lề tối thiểu + 1 ô); đã xem bằng mắt các ảnh nắn 2 lượt |
+| Ngưỡng det 0.3 nhận thêm box rác (nền, hoa văn) | Precision B chỉ giảm 0.909 → 0.900; trang sạch gần như không đổi (mục 6.6); quay về bằng `MINERU_OCR_DET_DB_BOX_THRESH=0.5` |
 | Lượt 2 làm giảm điểm ảnh đã tốt | 1/6 ảnh giảm 2.1 điểm trên tập test; theo dõi `refine` trong manifest; muốn bỏ thì đặt `Thresholds.max_passes = 1` (hằng số trong mã, không có biến môi trường) |
 
 ## 8. Việc sau (không thuộc plan này)
@@ -338,8 +365,9 @@ lượt `E2E2` so với `E2E` ở mục 6.4):
    riêng vì chưa đo.
 2. Ca kiểu slide_8 (D = 0 nhưng MinerU không ra chữ): dùng tín hiệu layout của MinerU, ước lợi thêm khoảng 2.8 điểm trên B50.
 3. Chạy dò chữ/nắn của job sau trong lúc GPU xử lý job trước (pipelining) nếu thời gian chờ thành vấn đề.
-4. Ảnh đã phẳng nhưng vẫn khó đọc (mờ, bóng đổ, chụp xa chữ nhỏ; mục 6.5): thử khử bóng/cân sáng (ví dụ DocRes
-   ONNX), cắt nền thừa và phóng to vùng trang, chỉnh `det_db_box_thresh`/độ phân giải det cho ảnh chụp.
+4. Ảnh đã phẳng nhưng vẫn khó đọc (mờ, bóng đổ, chụp xa chữ nhỏ; mục 6.5): đã hạ `det_db_box_thresh` xuống 0.3
+   (mục 6.6). Khử bóng đơn giản và cắt + phóng to không giúp; còn lại: khử bóng bằng model (ví dụ DocRes ONNX),
+   độ phân giải det cho ảnh chụp.
 
 ## 9. Sai khác so với plan khi triển khai
 
@@ -352,4 +380,5 @@ lượt `E2E2` so với `E2E` ở mục 6.4):
 | 3.2 module | đổi `Dewarper.run` nhận PIL | `Dewarper.run` giữ nguyên (BGR), thêm `dewarp_pil()` bọc ngoài; bỏ `decode`/`dewarp_image` của lab | Giữ nguyên thuật toán đã đánh giá |
 | 3.6 cài model | — | đã chạy cả hai đường: offline (`DEWARP_MODELS_DIR`) và online (HF + venv tạm `onnx==1.23.2`): SHA `125957d5…` khớp | |
 | 6.3 `dewarp=off` giống hệt từng byte | chạy lại GPU trên 100 ảnh | kiểm bằng test: đầu vào `do_parse` giống hệt bản cũ khi tắt, khi ảnh phẳng, với PDF/Office/TXT (`test_engine_server.py`) | MinerU xác định; đầu vào giống hệt thì kết quả giống hệt |
+| det OCR khối text | giữ MinerU (0.5) | `det_db_box_thresh` 0.3 (bổ sung 2026-12-08, mục 6.6) | Giữ được dòng chữ mờ/bóng; trang sạch gần như không đổi |
 | 3.2 số lượt nắn | một lượt | tối đa 2 lượt (bổ sung 2026-12-08, mục 6.5) | UVDoc một lượt để sót cong cục bộ ở trang cong mạnh |

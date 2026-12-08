@@ -23,4 +23,4 @@ tests/test_benchmark_vietocr.py .                                        [100%]
     _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 103 passed, 2 warnings in 9.86s ========================
+======================= 103 passed, 2 warnings in 9.74s ========================

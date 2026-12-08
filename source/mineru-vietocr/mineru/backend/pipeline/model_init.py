@@ -20,6 +20,10 @@ from ...utils.enum_class import ModelPath
 from ...utils.models_download_utils import auto_download_and_get_model_root_path
 from ...utils.ocr_language import normalize_ocr_model_lang
 
+# mineru-vietocr: ngưỡng box của det OCR cho khối text (lời gọi không truyền det_db_box_thresh); OCR bảng truyền
+# 0.5 riêng nên không đổi. Mặc định 0.3 (MinerU gốc 0.5): giữ được dòng chữ mờ/bóng trên ảnh chụp, trang sạch gần như
+# không đổi (engine/docs/PLAN_DEWARP.md mục 6.6). Đặt MINERU_OCR_DET_DB_BOX_THRESH=0.5 để quay về như MinerU.
+TEXT_DET_DB_BOX_THRESH = float(os.getenv('MINERU_OCR_DET_DB_BOX_THRESH', '0.3'))
 PIPELINE_MODEL_INIT_LOCK = threading.RLock()
 # 这些锁保护 pipeline 与 hybrid 共享的 atom model/native 模型推理调用，避免多线程同时进入同一个模型对象。
 PIPELINE_LAYOUT_INFERENCE_LOCK = threading.RLock()
@@ -193,7 +197,7 @@ class AtomModelSingleton:
         elif atom_model_name in [AtomicModel.OCR]:
             key = (
                 atom_model_name,
-                kwargs.get('det_db_box_thresh', 0.5),
+                kwargs.get('det_db_box_thresh', TEXT_DET_DB_BOX_THRESH),
                 ocr_singleton_lang,
                 kwargs.get('det_db_unclip_ratio', 1.5),
                 kwargs.get('enable_merge_det_boxes', True),
@@ -231,7 +235,7 @@ def atom_model_init(model_name: str, **kwargs):
         )
     elif model_name == AtomicModel.OCR:
         atom_model = ocr_model_init(
-            kwargs.get('det_db_box_thresh', 0.5),
+            kwargs.get('det_db_box_thresh', TEXT_DET_DB_BOX_THRESH),
             kwargs.get('lang'),
             kwargs.get('det_db_unclip_ratio', 1.5),
             kwargs.get('enable_merge_det_boxes', True)

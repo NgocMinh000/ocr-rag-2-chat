@@ -34,6 +34,7 @@ CLI hỗ trợ --host/--port/--bundle-root/--data-dir. Env:
 | OCR_ENGINE_AUTO_ROTATE_MIN_CONF / _MIN_MARGIN | 0.6 / 0.3 |
 | OCR_ENGINE_DEWARP | on; `off` để tắt nắn phẳng ảnh cong (job vẫn bật riêng được bằng `dewarp=true`) |
 | OCR_ENGINE_DEWARP_THREADS | 4 (số luồng CPU của onnxruntime khi nắn) |
+| MINERU_OCR_DET_DB_BOX_THRESH | 0.3 (ngưỡng box của det OCR cho khối text; MinerU gốc 0.5, OCR bảng giữ 0.5). Đặt 0.5 để quay về như MinerU gốc; xem PLAN_DEWARP.md mục 6.6 |
 
 Chọn file có sẵn trên server (tab "Trên server" của web): khởi động bằng
 `./bin/serve.sh --host 127.0.0.1 --port 8765 --server-files /đường/dẫn/thư-mục`
