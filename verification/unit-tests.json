@@ -1,11 +1,13 @@
 {
   "status": "passed",
   "returncode": 0,
-  "elapsed_seconds": 4.727,
+  "elapsed_seconds": 10.974,
   "test_files": [
     "tests/test_engine_server.py",
     "tests/test_portable_engine.py",
     "tests/test_web_demo.py",
+    "tests/test_orientation.py",
+    "tests/test_dewarp.py",
     "tests/test_vietocr_recognizer.py",
     "tests/test_benchmark_vietocr.py"
   ],

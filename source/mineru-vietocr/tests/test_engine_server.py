@@ -519,8 +519,10 @@ class StubDewarper:
     def __init__(self, flatten=False, error=None):
         self.flatten, self.error, self.seen = flatten, error, []
 
-    def run(self, img, mode):
-        self.seen.append(img.shape)
+    def run(self, img, mode, safety_margin=None):
+        if safety_margin is not None:  # refinement pass [7]: the stub page is flat after one pass
+            return None, dict(reason="not_curved", d=0.01, c=5.0)
+        self.seen.append(img.shape)  # first passes only
         if self.error:
             raise self.error
         if not self.flatten:

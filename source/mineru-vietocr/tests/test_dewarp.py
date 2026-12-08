@@ -38,8 +38,10 @@ def bent_grid(amp=0.05, gh=45, gw=31):
 # ---------- locked thresholds and decision gates ----------
 def test_thresholds_are_the_evaluated_ones():
     assert (TH.d_need, TH.c_min, TH.m_max, TH.safety_margin, TH.gain_tol, TH.lost_char_frac) == (0.02, 15.0, 4, 4, 0.15, 0.25)
+    assert (TH.max_passes, TH.refine_safety_margin) == (2, 1)
     assert D.base_report(enabled=True)["thresholds"] == dict(d_need=0.02, c_min=15.0, m_max=4, safety_margin=4,
-                                                            gain_tol=0.15, lost_char_frac=0.25)
+                                                            gain_tol=0.15, lost_char_frac=0.25,
+                                                            max_passes=2, refine_safety_margin=1)
 
 
 def test_gate_need_boundaries():
@@ -153,12 +155,67 @@ class FakeDewarper:
     def __init__(self, out=None, reason="flat"):
         self.out, self.reason, self.seen = out, reason, None
 
-    def run(self, img, mode):
+    def run(self, img, mode, safety_margin=None):
+        if safety_margin is not None:  # refinement pass [7]: the fake page is flat after one pass
+            return None, dict(reason="not_curved", d=0.01, c=5.0)
         self.seen = img
         rep = dict(reason=self.reason, d=0.3, c=20.0)
         if self.out is not None:
             rep.update(d_after=0.01, margin=4, out_size=[self.out.shape[1], self.out.shape[0]])
         return self.out, rep
+
+
+class ScriptedDewarper:
+    """Answers each run() from a script of reasons; 'dewarped' crops 2 px. Records (shape, mode, margin)."""
+
+    def __init__(self, *reasons, th=TH):
+        self.reasons, self.calls, self.th = list(reasons), [], th
+
+    def run(self, img, mode, safety_margin=None):
+        self.calls.append((img.shape[:2], mode, safety_margin))
+        reason = self.reasons.pop(0)
+        rep = dict(reason=reason, d=0.3, c=20.0, margin=safety_margin)
+        if reason != "dewarped":
+            return None, rep
+        out = np.ascontiguousarray(img[2:-2, 2:-2])
+        return out, dict(rep, d_after=0.05 * len(self.calls), out_size=[out.shape[1], out.shape[0]])
+
+
+def test_second_pass_refines_with_the_small_margin_and_all_gates():
+    img = np.zeros((40, 50, 3), np.uint8)
+    dw = ScriptedDewarper("dewarped", "dewarped")
+    out, rep, refines = D.run_passes(dw, img, "force")
+    assert out.shape[:2] == (32, 42)                     # both passes applied
+    assert dw.calls == [((40, 50), "force", None), ((36, 46), "on", TH.refine_safety_margin)]
+    assert rep["reason"] == "dewarped" and [r["reason"] for r in refines] == ["dewarped"]
+
+
+@pytest.mark.parametrize("gate", ["flat", "not_curved", "content_loss", "no_gain"])
+def test_second_pass_stopped_by_a_gate_keeps_the_first_pass(gate):
+    img = np.zeros((40, 50, 3), np.uint8)
+    out, rep, refines = D.run_passes(ScriptedDewarper("dewarped", gate), img)
+    assert out.shape[:2] == (36, 46) and [r["reason"] for r in refines] == [gate]
+
+
+def test_no_second_pass_when_the_first_does_not_apply_or_passes_is_one():
+    img = np.zeros((40, 50, 3), np.uint8)
+    dw = ScriptedDewarper("not_curved")
+    assert D.run_passes(dw, img)[0] is None and len(dw.calls) == 1
+    dw = ScriptedDewarper("dewarped", th=D.Thresholds(max_passes=1))
+    out, _, refines = D.run_passes(dw, img)
+    assert out.shape[:2] == (36, 46) and refines == [] and len(dw.calls) == 1
+
+
+def test_dewarp_pil_reports_each_pass():
+    rgb = Image.new("RGB", (50, 40))
+    out, page = D.dewarp_pil(rgb, ScriptedDewarper("dewarped", "dewarped"))
+    assert out.size == (42, 32) and page["passes"] == 2 and page["out_size"] == [42, 32]
+    assert page["d_after"] == 0.1 and page["refine"][0]["reason"] == "dewarped"   # final image's D'
+    out, page = D.dewarp_pil(rgb, ScriptedDewarper("dewarped", "not_curved"))
+    assert out.size == (46, 36) and page["passes"] == 1 and page["d_after"] == 0.05
+    assert page["refine"] == [dict(reason="not_curved", d=0.3, c=20.0, d_after=None, margin=1)]
+    out, page = D.dewarp_pil(rgb, ScriptedDewarper("flat"))
+    assert out is None and page["passes"] == 0 and page["refine"] == []
 
 
 def test_dewarp_pil_converts_rgb_bgr_both_ways():

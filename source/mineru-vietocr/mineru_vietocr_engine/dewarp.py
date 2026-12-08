@@ -9,6 +9,8 @@ Chạy SAU auto-rotate, trên ảnh đã xoay thẳng. Với một ảnh, dừng
   [4] remap ảnh gốc theo lưới đã nới
   [5] det lại: D' > D + gain_tol                                                    -> no_gain
   [6]                                                                               -> dewarped
+  [7] lượt 2 (max_passes): chạy lại [1]-[6] trên ảnh vừa nắn, lề an toàn refine_safety_margin; UVDoc một lượt
+      để sót cong cục bộ ở trang cong mạnh. Lượt 2 dừng ở cổng nào thì giữ ảnh lượt 1.
 
 Thuật toán và ngưỡng chép nguyên từ bản đã đánh giá độc lập (mineru-vietocr-dewarp, lượt R2b trên 100 ảnh
 MDPBench VI); đổi ngưỡng thì phải đánh giá lại. Module nạp numpy/cv2/onnxruntime khi import: runtime chỉ import nó
@@ -52,6 +54,8 @@ class Thresholds:
     box_thresh: float = 0.5       # ngưỡng điểm fast của MinerU (det_db_box_thresh)
     bin_thresh: float = 0.3       # ngưỡng nhị phân bản đồ xác suất (DB thresh)
     det_long_side: int = 1280
+    max_passes: int = 2           # [7] nắn lại ảnh đã nắn (đủ cổng [1]-[5]) khi UVDoc còn thấy cong (C >= c_min)
+    refine_safety_margin: int = 1  # [7] lề an toàn của lượt 2+: lượt 1 đã giữ đủ chữ, lề lớn chỉ làm trang nhỏ đi
 
 
 # --------------------------------------------------------------------------- tiện ích
@@ -326,7 +330,7 @@ class Dewarper:
                                     threads, grid_input_long)
         self.size_mode, self.border, self.interp = size_mode, border, interp
 
-    def run(self, img: np.ndarray, mode: str = "on") -> tuple[np.ndarray | None, dict]:
+    def run(self, img: np.ndarray, mode: str = "on", *, safety_margin: int | None = None) -> tuple[np.ndarray | None, dict]:
         """-> (ảnh đã nắn | None, report). Có thể raise; runtime bắt lỗi và giữ ảnh gốc."""
         th, rep, t = self.th, {}, time.perf_counter()
         h, w = img.shape[:2]
@@ -354,7 +358,7 @@ class Dewarper:
             return None, dict(rep, reason="content_loss")
         # [3b] lề an toàn: det không thấy chữ vừa cong vừa xoay mạnh ở góc trang (slide_11 tập test mất
         # chữ "C" dù [3] báo 0 vùng mất), nên luôn nới thêm safety_margin ô ngoài mức tối thiểu.
-        m += th.safety_margin
+        m += th.safety_margin if safety_margin is None else safety_margin
         g = extrapolate(grid, m)
         t = time.perf_counter()
         out = unwarp(img, g, size_mode=self.size_mode, border=self.border, interp=self.interp)
@@ -376,6 +380,23 @@ class Dewarper:
         return out, dict(rep, reason="dewarped")
 
 
+def run_passes(dewarper, img: np.ndarray, mode: str = "on") -> tuple[np.ndarray | None, dict, list[dict]]:
+    """[7] -> (ảnh nắn cuối | None, report lượt 1, report các lượt sau). Lượt sau dừng ở cổng -> giữ lượt trước.
+
+    Lượt sau luôn ở chế độ "on" (đủ cổng) dù lượt 1 là "force": chỉ nắn tiếp khi còn cong thật.
+    """
+    th = getattr(dewarper, "th", None) or Thresholds()
+    out, rep = dewarper.run(img, mode)
+    refines: list[dict] = []
+    while out is not None and len(refines) + 1 < th.max_passes:
+        nxt, r = dewarper.run(out, "on", safety_margin=th.refine_safety_margin)
+        refines.append(r)
+        if nxt is None:
+            break
+        out = nxt
+    return out, rep, refines
+
+
 # --------------------------------------------------------------------------- tích hợp engine
 
 
@@ -392,7 +413,8 @@ def base_report(*, enabled: bool, skipped_reason: str | None = None) -> dict:
     th = Thresholds()
     return dict(enabled=enabled, grid_model_sha256=UVDOC_GRID_SHA256, det_model_sha256=DET_SHA256,
                 thresholds=dict(d_need=th.d_need, c_min=th.c_min, m_max=th.m_max, safety_margin=th.safety_margin,
-                                gain_tol=th.gain_tol, lost_char_frac=th.lost_char_frac),
+                                gain_tol=th.gain_tol, lost_char_frac=th.lost_char_frac,
+                                max_passes=th.max_passes, refine_safety_margin=th.refine_safety_margin),
                 skipped_reason=skipped_reason, seconds=0.0, pages=[])
 
 
@@ -417,10 +439,15 @@ def dewarp_pil(image, dewarper: Dewarper) -> tuple[object | None, dict]:
 
     started = time.perf_counter()
     bgr = np.ascontiguousarray(np.asarray(image.convert("RGB"))[:, :, ::-1])
-    out, rep = dewarper.run(bgr, "on")
+    out, rep, refines = run_passes(dewarper, bgr, "on")
+    done = [r for r in refines if r["reason"] == "dewarped"]
+    last = done[-1] if done else rep
+    # d, c, margin: lượt 1; d_after, out_size: ảnh cuối cùng; refine: từng lượt sau (kể cả lượt dừng ở cổng)
     page = dict(page=1, applied=out is not None, reason=rep["reason"], d=rep.get("d"), c=rep.get("c"),
-                d_after=rep.get("d_after"), margin=rep.get("margin"), in_size=[bgr.shape[1], bgr.shape[0]],
-                out_size=rep.get("out_size"), seconds=round(time.perf_counter() - started, 3))
+                d_after=last.get("d_after"), margin=rep.get("margin"), in_size=[bgr.shape[1], bgr.shape[0]],
+                out_size=last.get("out_size"), passes=(1 + len(done)) if out is not None else 0,
+                refine=[{k: r.get(k) for k in ("reason", "d", "c", "d_after", "margin")} for r in refines],
+                seconds=round(time.perf_counter() - started, 3))
     if out is None:
         return None, page
     return Image.fromarray(np.ascontiguousarray(out[:, :, ::-1])), page

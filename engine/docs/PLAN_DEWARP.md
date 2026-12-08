@@ -4,6 +4,7 @@ Trạng thái: **đã triển khai** (giai đoạn 0–4), quyết định của
 chạy trước và kết quả của nó là đầu vào của bước nắn; model cài đầy đủ trong engine, chạy ONNX trên CPU.
 Kiểm tra web bằng mắt trên trình duyệt còn chờ người dùng. Nhánh: `server-v100`, đặt trên commit auto-rotate `6f8e980`.
 Các điểm triển khai khác với bản plan ban đầu: mục 9.
+Bổ sung 2026-12-08: **nắn 2 lượt** (bước [7], mục 3.2 và 6.5) cho ảnh lượt 1 còn sót cong cục bộ.
 Module gốc và kết quả đánh giá độc lập: `/home/minhdn/ai/mineru-vietocr-dewarp` (`docs/RESULTS.md`,
 `docs/THRESHOLDS.md`).
 
@@ -102,6 +103,8 @@ Chép từ lab sang `source/mineru-vietocr/mineru_vietocr_engine/dewarp.py`, **k
 | `lost_char_frac` | 0.25 | vùng chữ bị coi là mất khi phần ngoài biên > `max(2, 0.25·độ dày²)` |
 | `safety_margin` | 4 | luôn nới thêm 4 ô |
 | `gain_tol` | 0.15 | D′ > D + 0.15 → `no_gain`, dùng ảnh gốc |
+| `max_passes` | 2 | (bổ sung 2026-12-08) ảnh đã nắn được chạy lại đủ các cổng trên; còn cong thì nắn tiếp |
+| `refine_safety_margin` | 1 | lề an toàn của lượt 2: lượt 1 đã giữ đủ chữ, lề 4 ô chỉ làm trang nhỏ đi |
 
 - Thay đổi so với lab:
   - `Dewarper.run` nhận `PIL.Image` RGB hoặc mảng numpy, trả mảng; bỏ `dewarp_image(bytes)` (không cần trong engine).
@@ -124,11 +127,13 @@ Chép từ lab sang `source/mineru-vietocr/mineru_vietocr_engine/dewarp.py`, **k
   "enabled": true,
   "grid_model_sha256": "125957d5469208fb2fe9b6b5b598d848a6b6b7522082edd6748840f120fa60db",
   "det_model_sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
-  "thresholds": {"d_need": 0.02, "c_min": 15, "m_max": 4, "safety_margin": 4, "gain_tol": 0.15, "lost_char_frac": 0.25},
+  "thresholds": {"d_need": 0.02, "c_min": 15, "m_max": 4, "safety_margin": 4, "gain_tol": 0.15, "lost_char_frac": 0.25,
+                 "max_passes": 2, "refine_safety_margin": 1},
   "skipped_reason": null,
   "seconds": 1.87,
   "pages": [{"page": 1, "applied": true, "reason": "dewarped", "d": 0.391, "c": 28.8, "d_after": 0.0,
-             "margin": 4, "in_size": [3072, 4096], "out_size": [2984, 4096]}]
+             "margin": 4, "in_size": [3072, 4096], "out_size": [2984, 4096], "passes": 1,
+             "refine": [{"reason": "flat", "d": 0.0, "c": null, "d_after": null, "margin": null}]}]
 },
 "corrected": {"artifact": "corrected.jpg", "rotated": 90, "dewarped": true}
 ```
@@ -137,6 +142,8 @@ Chép từ lab sang `source/mineru-vietocr/mineru_vietocr_engine/dewarp.py`, **k
   `"error: …"`.
 - `reason` của trang: `flat`, `not_curved`, `content_loss`, `no_gain`, `dewarped`.
 - `corrected` là `null` khi không có thay đổi.
+- `passes`, `refine` (bổ sung 2026-12-08): số lượt nắn đã áp dụng và kết quả từng lượt sau; `d_after`, `out_size`
+  là của ảnh cuối cùng, `d`, `c`, `margin` là của lượt 1.
 
 ### 3.5 Cấu hình và API
 
@@ -279,6 +286,39 @@ gửi **nguyên bản chưa xoay** (`mineru-vietocr-dewarp/scripts/run_e2e.sh`, 
   giải mã trực tiếp; pixel khác rất ít nhưng MinerU nhạy với khác biệt nhỏ ở vài ảnh.
 - Kiểm tra web bằng mắt trên trình duyệt: chờ người dùng.
 
+### 6.5 Nắn 2 lượt (2026-12-08)
+
+**Vấn đề.** Xem lại 42 ảnh được nắn: UVDoc một lượt gỡ được độ cong lớn nhưng ở trang cong mạnh còn sót cong cục bộ
+(lề gợn sóng, góc trang còn xéo). Đo lại trên ảnh đã nắn, 7 ảnh vẫn có C ≥ 15‰. Một nhóm khác (khoảng 5 ảnh:
+academicpaper_18, financialreport_47 bend-out, textbook_25/26/27 outdoor) đã phẳng (C < 15‰) nhưng D′ vẫn 0.13–0.25
+vì mờ, bóng, chữ nhỏ; nắn thêm không giúp được nhóm này (mục 8).
+
+**Cách làm.** `dewarp.run_passes`: chạy lại toàn bộ [1]–[6] trên ảnh vừa nắn, ở chế độ `on`, với lề an toàn
+`refine_safety_margin = 1` ô. Lượt 2 dừng ở cổng nào thì giữ ảnh lượt 1. Tối đa 2 lượt.
+
+**Thử trên lab** (lượt 2 lề 4 ô, OCR qua engine): 7 ảnh được nắn lượt 2, Word F1 trung bình +2.9 điểm. Engine dùng
+lề 1 ô cho kết quả ngang hoặc tốt hơn (textbook_27: 76.4 so với 79.6) và trang không bị nhỏ dần qua mỗi lượt.
+
+**Nghiệm thu** (server, mặc định, 100 ảnh test gửi nguyên bản chưa xoay; `mineru-vietocr-dewarp/scripts/compare_passes.py`,
+lượt `E2E2` so với `E2E` ở mục 6.4):
+
+| Tiêu chí | Kết quả |
+|---|---|
+| Quyết định lượt 1 | giống 100/100 |
+| Lượt 2 | 42 ảnh được nắn: 6 nắn thêm lượt 2; 36 dừng ở cổng (24 `flat`, 12 `not_curved`), giữ ảnh lượt 1 |
+| Ảnh không nắn lượt 2 (94) | Word F1 giống hệt từng ảnh (Δ = 0) |
+| Word F1 50 ảnh cong | 85.0 → **85.4** (+0.4); 29 ảnh chụp phẳng 81.5 → 81.5; 20 trang số 90.4 → 90.4 |
+| 6 ảnh nắn 2 lượt | 85.9 → **89.5** (+3.6): textbook_27 blur +7.8, slide_10 +5.9, exampaper_1 +5.0, financialreport_47 bend-in +3.8, magazine_34 +1.5, report_30 bend-out −2.1 |
+| Ảnh giảm > 2 điểm so với 1 lượt | 1 (report_30 bend-out, 93.8 → 91.6); xem bằng mắt ảnh lượt 2 thẳng hơn, không mất chữ ở mép |
+| TEDS 17 ảnh cong có bảng | 39.6 → 39.6 |
+| Thời gian bước nắn | nắn 2 lượt: p50 2.09 → 3.38 s (p95 3.95 s); lượt 2 dừng ở cổng: p50 2.12 → 2.53 s; không nắn: không đổi |
+| Tổng thời gian job 100 ảnh | 777 → 808 s (+4 %) |
+| Test | 103 test đơn vị/tích hợp qua (thêm 7 test nhiều lượt) |
+
+- report_30 bend-in: lượt 2 dừng ở `not_curved` vì C còn lại đúng sát ngưỡng (15.0‰, lab 15.01‰).
+- Không thêm ngưỡng riêng để loại report_30 bend-out: D′ sau lượt 1 của nó (0.031) gần bằng exampaper_1 (0.038,
+  +5.0 điểm), chỉ 7 ảnh thì không đủ để chọn ngưỡng.
+
 ## 7. Rủi ro và cách xử lý
 
 | Rủi ro | Cách xử lý |
@@ -289,6 +329,8 @@ gửi **nguyên bản chưa xoay** (`mineru-vietocr-dewarp/scripts/run_e2e.sh`, 
 | `onnx` khác phiên bản sinh grid model khác SHA | Ghim `onnx==1.23.2` trong venv tạm; chế độ offline chép file có sẵn |
 | Worker tốn thêm ~1.1 GB RAM và ~2 s CPU mỗi ảnh cong | Chấp nhận; tắt bằng `OCR_ENGINE_DEWARP=off` nếu máy thiếu RAM |
 | Ảnh vừa nghiêng phối cảnh vừa cong | UVDoc xử lý được một phần; phối cảnh thuần không được nắn (`not_curved`) |
+| Lượt 2 lề 1 ô cắt chữ ở mép | Lượt 2 vẫn qua cổng mất chữ [3] (lề tối thiểu + 1 ô); đã xem bằng mắt các ảnh nắn 2 lượt |
+| Lượt 2 làm giảm điểm ảnh đã tốt | 1/6 ảnh giảm 2.1 điểm trên tập test; theo dõi `refine` trong manifest; muốn bỏ thì đặt `Thresholds.max_passes = 1` (hằng số trong mã, không có biến môi trường) |
 
 ## 8. Việc sau (không thuộc plan này)
 
@@ -296,6 +338,8 @@ gửi **nguyên bản chưa xoay** (`mineru-vietocr-dewarp/scripts/run_e2e.sh`, 
    riêng vì chưa đo.
 2. Ca kiểu slide_8 (D = 0 nhưng MinerU không ra chữ): dùng tín hiệu layout của MinerU, ước lợi thêm khoảng 2.8 điểm trên B50.
 3. Chạy dò chữ/nắn của job sau trong lúc GPU xử lý job trước (pipelining) nếu thời gian chờ thành vấn đề.
+4. Ảnh đã phẳng nhưng vẫn khó đọc (mờ, bóng đổ, chụp xa chữ nhỏ; mục 6.5): thử khử bóng/cân sáng (ví dụ DocRes
+   ONNX), cắt nền thừa và phóng to vùng trang, chỉnh `det_db_box_thresh`/độ phân giải det cho ảnh chụp.
 
 ## 9. Sai khác so với plan khi triển khai
 
@@ -308,3 +352,4 @@ gửi **nguyên bản chưa xoay** (`mineru-vietocr-dewarp/scripts/run_e2e.sh`, 
 | 3.2 module | đổi `Dewarper.run` nhận PIL | `Dewarper.run` giữ nguyên (BGR), thêm `dewarp_pil()` bọc ngoài; bỏ `decode`/`dewarp_image` của lab | Giữ nguyên thuật toán đã đánh giá |
 | 3.6 cài model | — | đã chạy cả hai đường: offline (`DEWARP_MODELS_DIR`) và online (HF + venv tạm `onnx==1.23.2`): SHA `125957d5…` khớp | |
 | 6.3 `dewarp=off` giống hệt từng byte | chạy lại GPU trên 100 ảnh | kiểm bằng test: đầu vào `do_parse` giống hệt bản cũ khi tắt, khi ảnh phẳng, với PDF/Office/TXT (`test_engine_server.py`) | MinerU xác định; đầu vào giống hệt thì kết quả giống hệt |
+| 3.2 số lượt nắn | một lượt | tối đa 2 lượt (bổ sung 2026-12-08, mục 6.5) | UVDoc một lượt để sót cong cục bộ ở trang cong mạnh |

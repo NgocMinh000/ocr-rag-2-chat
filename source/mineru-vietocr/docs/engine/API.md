@@ -98,17 +98,23 @@ artifact. Manifest upload/download không tự lưu vào hệ thống khác; cal
 ```json
 "dewarp": {
   "enabled": true, "grid_model_sha256": "125957d5…", "det_model_sha256": "a4319856…",
-  "thresholds": {"d_need": 0.02, "c_min": 15.0, "m_max": 4, "safety_margin": 4, "gain_tol": 0.15, "lost_char_frac": 0.25},
-  "skipped_reason": null, "seconds": 2.16,
+  "thresholds": {"d_need": 0.02, "c_min": 15.0, "m_max": 4, "safety_margin": 4, "gain_tol": 0.15, "lost_char_frac": 0.25,
+                 "max_passes": 2, "refine_safety_margin": 1},
+  "skipped_reason": null, "seconds": 3.38,
   "pages": [{"page": 1, "applied": true, "reason": "dewarped", "d": 0.391, "c": 28.8, "d_after": 0.001,
-             "margin": 4, "in_size": [3072, 4096], "out_size": [2984, 4096], "seconds": 1.87}]
+             "margin": 4, "in_size": [3072, 4096], "out_size": [2984, 4096], "passes": 2,
+             "refine": [{"reason": "dewarped", "d": 0.04, "c": 20.9, "d_after": 0.001, "margin": 1}],
+             "seconds": 3.1}]
 },
 "corrected": {"artifact": "corrected.jpg", "rotated_pages": [], "dewarped_pages": [1]}
 ```
 
 - `reason`: `dewarped` (đã nắn), `flat` (MinerU không bỏ sót chữ, không cần nắn), `not_curved` (trang
   không cong, ví dụ chỉ chụp nghiêng), `content_loss` (nắn có thể cắt mất chữ ở mép), `no_gain` (ảnh nắn
-  không tốt hơn). `d`/`d_after`: tỉ lệ chữ bị bỏ sót trước/sau khi nắn; `c`: độ cong (‰).
+  không tốt hơn). `d`/`d_after`: tỉ lệ chữ bị bỏ sót trước khi nắn / trên ảnh cuối cùng; `c`: độ cong (‰).
+- `passes`: số lượt nắn đã áp dụng (0, 1 hoặc 2). Ảnh đã nắn được kiểm lại một lượt nữa với đủ các cổng; còn
+  cong (C ≥ 15‰) thì nắn tiếp. `refine`: kết quả từng lượt sau (`reason` như trên); lượt 2 dừng ở cổng thì giữ
+  ảnh lượt 1. `d`, `c`, `margin` của trang là của lượt 1.
 - `skipped_reason`: `null`, `"disabled"`, `"not_image"`, `"office"`, `"text_passthrough"`,
   `"orientation_uncertain"` (không chắc hướng trang nên không nắn), hoặc `"error: …"`. Lỗi khi nắn
   không làm hỏng job: ảnh được xử lý như khi tắt tính năng.
