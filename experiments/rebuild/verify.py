@@ -9,7 +9,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 from bs4 import BeautifulSoup
 sys.path.insert(0, str(Path(__file__).parent))
-from rebuild_v2 import iter_blocks, is_text, table_suspicious, table_grid  # noqa: E402
+from rebuild import iter_blocks, is_text, table_suspicious, table_grid  # noqa: E402
 
 def chars(s):
     return Counter(ch for ch in unicodedata.normalize("NFC", s) if not ch.isspace())

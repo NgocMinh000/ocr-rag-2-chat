@@ -1,8 +1,8 @@
 """Prototype v2: dựng lại PDF sạch theo từng dòng từ middle.json của MinerU (kiểu 1: trang trắng, chữ gõ lại).
 
-engine/.venv/bin/python -I rebuild_v2.py RESULT_DIR OUT.pdf [--page-image ẢNH] [--report OUT.json]
+.venv/bin/python -I experiments/rebuild/rebuild.py RESULT_DIR OUT.pdf [--page-image ẢNH] [--report OUT.json]
   RESULT_DIR: kết quả `engine.sh run --debug` (debug/middle.json, images/, manifest.json, corrected.jpg nếu có).
-  --page-image: ảnh trang MinerU đã đọc; mặc định corrected.jpg, nếu không có thì ảnh đầu vào (EXIF đã áp).
+  --page-image: ảnh trang MinerU đã đọc; mặc định corrected.jpg; không có thì phải truyền ảnh gốc.
 
 So với v1:
 - Công thức (trong dòng và tách dòng) cắt từ ảnh trang rồi dán, không in mã LaTeX.

@@ -14,3 +14,7 @@ Script trong `dewarp/` và `benchmarks/` còn trỏ tới dữ liệu cũ (`/hom
 `/home/minhdn/ai/mineru-vietocr-dewarp/data`) không còn tồn tại; muốn chạy lại phải tải lại dữ liệu
 (xem `dewarp/scripts/fetch_mdpbench_vi.py`, `benchmarks/fetch_photos.py`) và sửa đường dẫn.
 Đường dẫn engine đã đổi sang repo này.
+
+Chạy bằng `.venv` của repo. Một số script cần thư viện của venv lab cũ (đã xoá), cài riêng khi dùng:
+`rapidfuzz`, `apted` (`benchmarks/eval_mdpbench.py`, `diagnose_warp.py`), `onnx` (`dewarp/tools/make_grid_model.py`,
+`dewarp/scripts/probe_*.py`).
