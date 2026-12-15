@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chunk so với bản gốc</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a proofing desk for checking OCR chunks
+   IDEA a printer's proof sheet: page on the left, marked-up galley on the right
+   PICTURE the scanned page with one coloured frame per chunk, numbered like proof marks
+   COLOUR stone ground, black ink, brick for selection, white panels; eight frame inks
+   TYPE Schibsted Grotesk throughout
+   LAYOUT laptop: page sticky at left 44%, chunk cards right; phone: tabs, page, cards */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#5f5a53,#a59e94);--panel:light-dark(#fff,#211e1b);--line:light-dark(#cfcac2,#38332e);--brick:light-dark(#c8371e,#ef6a4f);--soft:light-dark(#f4f2ee,#1b1916)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:20px max(4vw,16px)}
+header.band{padding-bottom:12px}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 6px;text-wrap:balance}
+.lede{margin:0;color:var(--mute);max-width:70ch}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:thin}
+.tabs button{flex:none;font:500 15px/1 inherit;font-family:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0 14px;min-height:44px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tabs button:focus-visible,.card:focus-visible{outline:3px solid var(--brick);outline-offset:2px}
+.sum{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 0;color:var(--mute);font-size:15px}
+.sum b{color:var(--ink);font-size:20px;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);gap:24px;align-items:start}
+.pagewrap{position:sticky;top:12px}
+.page{position:relative;background:var(--panel);border:1px solid var(--line);line-height:0}
+.page img{width:100%;height:auto;display:block}
+.noimg{line-height:1.5;padding:40px 20px;color:var(--mute);text-align:center}
+.box{position:absolute;border:2px solid var(--c);background:color-mix(in srgb,var(--c) 10%,transparent);cursor:pointer;transition:background .15s}
+.box.cont{border-style:dashed}
+.box.f{--c:#8a847b;border-style:dashed;background:none;cursor:default}
+.box span{position:absolute;left:-2px;top:-2px;transform:translateY(-100%);background:var(--c);color:#fff;font:700 13px/1 inherit;font-family:inherit;padding:3px 5px}
+.box.on{background:color-mix(in srgb,var(--c) 28%,transparent);border-width:3px;z-index:2}
+.legend{line-height:1.5;font-size:13px;color:var(--mute);margin-top:8px}
+.cards{display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--c);padding:14px 16px;scroll-margin:16px}
+.card.on{box-shadow:0 0 0 2px var(--c)}
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:6px}
+.num{background:var(--c);color:#fff;font-weight:700;padding:2px 8px;font-variant-numeric:tabular-nums}
+.kind{font-weight:700}
+.meta{color:var(--mute);font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.warn{background:var(--brick);color:#fff;font-size:13px;padding:2px 7px}
+.sec{font-size:14px;color:var(--mute);margin:0 0 10px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.cols h3{font-size:13px;font-weight:700;margin:0 0 4px;color:var(--mute)}
+.blk{background:var(--soft);border:1px solid var(--line);padding:8px 10px;margin-bottom:8px}
+.blk:last-child{margin-bottom:0}
+.bt{font-size:13px;color:var(--mute);margin-bottom:2px}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;margin:0}
+.ctx{font-size:13px;color:var(--brick);white-space:pre-wrap;margin:0 0 4px}
+.tbl{overflow-x:auto;margin-top:4px}
+.tbl table{border-collapse:collapse;font-size:13px;line-height:1.35}
+.tbl td{border:1px solid var(--line);padding:3px 6px;vertical-align:top;min-width:3em}
+.extra{margin-top:22px;font-size:15px}
+.extra h2{font-size:18px;margin:0 0 6px}
+.extra ul{margin:0;padding-left:20px}
+.extra li{overflow-wrap:anywhere}
+footer.band{color:var(--mute);font-size:13px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.pagewrap{position:static;max-width:560px}}
+@media(max-width:600px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.box{transition:none}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Chunk so với bản gốc</h1>
+  <p class="lede">Ảnh trang (corrected.jpg hoặc ảnh gốc), mỗi khung màu là một chunk. Bấm vào khung hoặc thẻ để đối chiếu. Cột trái của thẻ là khối MinerU+VietOCR thô, cột phải là <code>text</code> sau chuẩn hóa; dòng đỏ là ngữ cảnh mục được ghép vào <code>embedText</code>.</p>
+  <div class="tabs" id="tabs" role="toolbar" aria-label="Tài liệu"></div>
+  <div class="sum" id="sum"></div>
+</header>
+<main class="band" style="padding-top:8px">
+  <div class="pagewrap"><div class="page" id="page"></div><div class="legend">Mỗi khung là một khối OCR, cùng màu thì cùng chunk. Nét đứt cùng màu: phần đoạn văn chạy sang cột khác. Nét đứt xám: header, footer, số trang bị loại.</div></div>
+  <div><div class="cards" id="cards"></div><div class="extra" id="extra"></div></div>
+</main>
+<footer class="band">Chuẩn hóa ocr-chunk-v2 · token đếm bằng tokenizer BGE-M3 · F1 từ: so túi từ thân bài với ground truth (nếu có), không tính bảng và header/footer; CER bị đội lên khi thứ tự đọc khác đáp án.</footer>
+<script>
+{
+const INKS=["#c8371e","#1f5fbf","#2a8a4a","#7b3fb0","#b07800","#0f8080","#c23a7a","#5d6b12"];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const $=id=>document.getElementById(id);
+let DOCS=[],cur=null;
+const pos=b=>`left:${b[0]/10}%;top:${b[1]/10}%;width:${(b[2]-b[0])/10}%;height:${(b[3]-b[1])/10}%`;
+const grid=g=>g&&g.length?`<div class="tbl"><table>${g.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>`:"";
+const kinds={text:"Đoạn văn",title:"Tiêu đề",table:"Bảng",equation:"Công thức",image_caption:"Chú thích ảnh",chart_caption:"Chú thích biểu đồ"};
+function tabs(){
+  $("tabs").innerHTML=DOCS.map(d=>`<button type="button" id="t-${esc(d.id)}" data-id="${esc(d.id)}" aria-pressed="${d===cur}">${esc(d.id.replace("_"," "))}</button>`).join("");
+}
+function show(id){
+  cur=DOCS.find(d=>d.id===id)||DOCS[0];
+  tabs();
+  const d=cur,toks=d.units.map(u=>u.tokens);
+  $("sum").innerHTML=`<span><b>${d.blocks}</b> khối OCR</span><span><b>${d.units.length}</b> chunk</span><span><b>${d.furniture.length}</b> header/footer loại</span><span><b>${d.skipped.length}</b> bị bỏ</span><span><b>${toks.length?Math.min(...toks):0}–${toks.length?Math.max(...toks):0}</b> token/chunk</span>`
+    +(d.metrics?`<span><b>${(d.metrics.wordF1*100).toFixed(1)}%</b> F1 từ so với đáp án</span><span><b>${(d.metrics.cer*100).toFixed(1)}%</b> CER (tính cả thứ tự đọc)</span>`:`<span>Không đo: chữ của trang nằm trong bảng</span>`)
+    +(d.seconds?`<span><b>${Math.round(d.seconds)} s</b> OCR (CLI)</span>`:"");
+  const boxes=d.units.map((u,i)=>u.blocks.filter(x=>x.bbox).map((x,k)=>`<div class="box${x.cont?" cont":""}" data-i="${i}" style="--c:${INKS[i%8]};${pos(x.bbox)}">${k?"":`<span>${i+1}</span>`}</div>`).join("")).join("")
+    +d.furniture.map(f=>f.bbox?`<div class="box f" style="${pos(f.bbox)}" title="${esc(f.kind)}"></div>`:"").join("");
+  $("page").innerHTML=d.img?`<img src="${esc(d.img)}" alt="Trang ${esc(d.id)} sau khi nắn" width="${d.w}" height="${d.h}">${boxes}`:`<div class="noimg">Không có ảnh trang.</div>`;
+  $("cards").innerHTML=d.units.map((u,i)=>`<article class="card" tabindex="0" id="c${i}" data-i="${i}" style="--c:${INKS[i%8]}">
+    <div class="head"><span class="num">${i+1}</span><span class="kind">${esc(kinds[u.kind]||u.kind)}</span>
+      <span class="meta">${u.tokens} token${u.embedTokens!==u.tokens?` · embed ${u.embedTokens}`:""}</span>
+      ${u.chunk[1]>1?`<span class="meta">phần ${u.chunk[0]+1}/${u.chunk[1]}</span>`:""}
+      <span class="meta">khối ${u.blocks.map(b=>b.index).join(", ")}</span>
+      ${u.lowQ?`<span class="warn">chất lượng thấp · âm tiết hợp lệ ${Math.round(u.vn*100)}%</span>`:""}
+      ${u.unknown?`<span class="meta">${u.unknown} ký tự “?”</span>`:""}</div>
+    <p class="sec">${u.section.length?"Mục: "+u.section.map(esc).join(" › "):"Chưa thuộc mục nào"}</p>
+    <div class="cols"><div><h3>OCR gốc</h3>${u.blocks.map(b=>`<div class="blk"><div class="bt">#${b.index} · ${esc(b.type)}</div>${b.raw?`<p class="txt">${esc(b.raw)}</p>`:""}${grid(b.grid)}</div>`).join("")}</div>
+    <div><h3>Sau chuẩn hóa</h3><div class="blk">${u.ctx?`<p class="ctx">+ ${esc(u.ctx)}</p>`:""}<p class="txt">${esc(u.text)}</p></div></div></div></article>`).join("");
+  $("extra").innerHTML=(d.skipped.length?`<h2>Bị bỏ</h2><ul>${d.skipped.map(s=>`<li>${esc(s.text)} (${esc(s.reason)})</li>`).join("")}</ul>`:"")
+    +(d.furniture.length?`<h2 style="margin-top:14px">Header, footer, số trang</h2><ul>${d.furniture.map(f=>`<li>${esc(f.kind)}: ${esc(f.text)}</li>`).join("")}</ul>`:"");
+  if(location.hash!=="#"+d.id.replace(/_/g,"-"))history.replaceState(null,"","#"+d.id.replace(/_/g,"-"));
+}
+function pick(i,scroll){
+  document.querySelectorAll(".on").forEach(e=>e.classList.remove("on"));
+  document.querySelectorAll(`[data-i="${i}"]`).forEach(e=>e.classList.add("on"));
+  if(scroll){const el=scroll==="card"?$("c"+i):document.querySelector(`.box[data-i="${i}"]`);el&&el.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"})}
+}
+$("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b)show(b.dataset.id)});
+$("page").addEventListener("click",e=>{const b=e.target.closest(".box[data-i]");if(b)pick(b.dataset.i,"card")});
+$("cards").addEventListener("click",e=>{const c=e.target.closest(".card");if(c)pick(c.dataset.i,window.innerWidth<=900?"box":null)});
+$("cards").addEventListener("keydown",e=>{const c=e.target.closest(".card");if(c&&(e.key==="Enter"||e.key===" ")){e.preventDefault();pick(c.dataset.i,"box")}});
+const fromHash=()=>{const h=location.hash.slice(1).replace(/-/g,"_");return DOCS.some(d=>d.id===h)?h:DOCS[0].id};
+window.addEventListener("hashchange",()=>{if(DOCS.length)show(fromHash())});
+$("cards").innerHTML='<p class="lede">Đang tải dữ liệu…</p>';
+fetch("data.json").then(r=>r.json()).then(j=>{DOCS=j;show(fromHash())}).catch(()=>{$("cards").innerHTML='<p class="lede">Không tải được data.json.</p>'});
+}
+</script>
+</body>
+</html>

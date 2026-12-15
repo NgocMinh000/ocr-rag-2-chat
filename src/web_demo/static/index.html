@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="vi" data-radius="sharp">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MinerU · VietOCR: kiểm thử OCR tiếng Việt trên máy cục bộ</title>
+<meta name="description" content="Tải PDF, DOCX hoặc ảnh lên engine MinerU · VietOCR cục bộ, đối chiếu trang gốc với vùng khoanh và đọc kết quả tiếng Việt.">
+<meta name="theme-color" content="#f7f7f5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230f766e'/%3E%3Cpath d='M6 17V7l6 6 6-6v10' fill='none' stroke='white' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#workspace-main">Bỏ qua đến vùng kết quả</a>
+
+<header class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true">M</span><span class="brand-name">MinerU · VietOCR</span><span class="brand-sub">Kiểm thử OCR</span></div>
+  <select id="history-select" aria-label="Chọn phiên gần đây"><option value="">Chọn phiên gần đây</option></select>
+  <div id="engine" class="engine-status" role="status" aria-live="polite"><i aria-hidden="true"></i><span>Đang kiểm tra engine…</span></div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" aria-label="Tải tài liệu và lịch sử">
+    <section class="panel upload-panel" aria-labelledby="upload-heading">
+      <h2 id="upload-heading">Tài liệu mới</h2>
+      <div class="segmented" role="tablist" aria-label="Nguồn tài liệu">
+        <button role="tab" id="source-local" class="active" aria-selected="true" aria-controls="dropzone" data-source="local">Máy của bạn</button>
+        <button role="tab" id="source-server" aria-selected="false" aria-controls="server-browser" data-source="server" tabindex="-1">Trên server</button>
+      </div>
+      <div id="server-browser" class="server-browser hidden" role="tabpanel" aria-labelledby="source-server">
+        <form id="server-path-form" class="server-path">
+          <label for="server-path" class="visually-hidden">Đường dẫn thư mục trên server</label>
+          <input id="server-path" type="text" spellcheck="false" autocomplete="off" placeholder="/đường/dẫn/thư-mục">
+          <button class="btn btn--secondary btn--sm" type="submit">Mở</button>
+        </form>
+        <div id="server-list" class="server-list" aria-label="File trên server"></div>
+        <p id="server-selected" class="server-selected">Chưa chọn file.</p>
+      </div>
+      <label class="dropzone" id="dropzone" for="file">
+        <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+        <strong id="file-title">Kéo thả PDF, DOCX hoặc ảnh vào đây</strong>
+        <span id="file-description">hoặc <span class="link-text">chọn file từ máy</span></span>
+        <input type="file" id="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.jp2,.webp,.gif,.bmp,.tif,.tiff">
+      </label>
+      <p id="limits" class="limits">PDF, DOCX hoặc ảnh · tối đa 250 MiB · PDF tối đa 200 trang</p>
+      <div class="field">
+        <label for="method">Chế độ xử lý PDF</label>
+        <select id="method"><option value="auto">Tự động: dùng text layer nếu có</option><option value="ocr">Ép OCR: nhận dạng lại mọi trang</option></select>
+        <p id="route-hint" class="hint">Tự động giữ text layer khi có; sử dụng VietOCR cho trang cần OCR.</p>
+      </div>
+      <button id="submit" class="btn btn--primary" disabled>Bắt đầu xử lý<svg class="m-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10m-4-4 4 4-4 4"/></svg></button>
+      <p id="upload-status" class="form-status" role="status"></p>
+    </section>
+
+    <section class="panel history-panel" aria-labelledby="history-heading">
+      <div class="panel-head"><h2 id="history-heading">Lịch sử</h2><button id="refresh" class="icon-btn" title="Làm mới lịch sử" aria-label="Làm mới lịch sử"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg></button></div>
+      <div id="history" class="history"><p class="muted">Chưa có tài liệu.</p></div>
+    </section>
+
+    <p class="sidebar-note"><span class="dot dot--ok" aria-hidden="true"></span>Chạy cục bộ · MinerU 3.4.0 · VietOCR pretrained</p>
+  </aside>
+
+  <main id="workspace-main" tabindex="-1">
+    <div id="engine-error" class="alert hidden" role="alert"></div>
+
+    <section id="empty" class="empty" aria-labelledby="empty-heading">
+      <h1 id="empty-heading">Kiểm tra OCR tiếng Việt trên tài liệu của bạn</h1>
+      <p class="lead">Chọn một file ở cột trái, hoặc mở lại một phiên trong lịch sử.</p>
+      <ol class="steps">
+        <li><strong>Tải tài liệu lên</strong><span>PDF, DOCX hoặc ảnh, xử lý ngay trên máy này.</span></li>
+        <li><strong>Đối chiếu từng trang</strong><span>Trang gốc bên trái, vùng MinerU khoanh bên phải.</span></li>
+        <li><strong>Đọc và tải kết quả</strong><span>Markdown, content JSON và ảnh crop đưa vào VietOCR.</span></li>
+      </ol>
+    </section>
+
+    <div id="result" class="hidden">
+      <section class="job-bar" aria-labelledby="job-name">
+        <div class="job-title">
+          <h1 id="job-name"></h1>
+          <span id="job-badge" class="badge">Chưa có phiên</span>
+        </div>
+        <p id="job-info" class="job-info"></p>
+        <p id="job-orientation" class="job-warn" role="status"></p>
+        <div id="downloads" class="downloads"></div>
+      </section>
+      <div id="job-error" class="alert hidden" role="alert"></div>
+      <div id="processing" class="processing hidden" role="status"><span class="spinner" aria-hidden="true"></span><div><strong id="processing-title">Engine đang xử lý tài liệu…</strong><p>Các trang được xử lý trong pipeline MinerU. Theo dõi tiến độ ở tab Nhật ký engine.</p></div></div>
+
+      <section class="card compare-card" aria-labelledby="compare-heading">
+        <div class="card-head">
+          <h2 id="compare-heading">Đối chiếu trang gốc và vùng MinerU</h2>
+          <label class="switch"><input id="sync-scroll" type="checkbox" checked><span class="switch-track" aria-hidden="true"></span>Cuộn đồng bộ</label>
+        </div>
+        <div id="compare-empty" class="pane-message">Chọn phiên trong lịch sử hoặc upload tài liệu để đối chiếu.</div>
+        <div id="comparison" class="comparison hidden">
+          <div class="compare-pane">
+            <div class="pane-head">
+              <div><h3>Tài liệu gốc</h3><p id="source-description">Nội dung trước khi xử lý</p></div>
+              <a id="original-download" class="btn-link">Tải file gốc</a>
+            </div>
+            <div id="page-controls" class="pane-controls hidden">
+              <label for="page-jump">Trang</label><select id="page-jump"></select><span id="page-count"></span>
+              <label for="zoom" class="push">Thu phóng</label><select id="zoom"><option value="100">Vừa khung</option><option value="150">150%</option><option value="200">200%</option></select>
+            </div>
+            <div id="source-viewport" class="viewport" tabindex="0" aria-label="Tài liệu gốc, cuộn để xem tất cả trang"><p id="source-message" class="pane-message" role="status"></p><div id="source-pages" class="document-pages"></div><pre id="source-text" class="hidden"></pre></div>
+            <iframe id="docx-preview" title="Tài liệu DOCX gốc, cuộn liên tục" sandbox="allow-scripts" class="hidden"></iframe>
+          </div>
+          <div class="compare-pane">
+            <div class="pane-head">
+              <div><h3>Vùng MinerU khoanh</h3><p>Vẽ bằng draw_bbox của engine</p></div>
+              <a id="annotation-download" class="btn-link hidden">Tải PDF vùng</a>
+            </div>
+            <div class="pane-controls">
+              <label for="annotation-mode">Lớp hiển thị</label>
+              <select id="annotation-mode"><option value="layout">Layout: khối nội dung</option><option value="span">Span: vùng chữ chi tiết</option></select>
+            </div>
+            <div id="annotation-viewport" class="viewport" tabindex="0" aria-label="Trang có khung MinerU, cuộn để xem tất cả trang"><p id="annotation-message" class="pane-message" role="status">Đang chờ kết quả khoanh vùng…</p><div id="annotation-pages" class="document-pages"></div></div>
+          </div>
+        </div>
+        <div id="bbox-legend" class="legend hidden">
+          <span><strong>Layout</strong> màu phân biệt khối chữ, tiêu đề, bảng, ảnh; số đỏ là thứ tự đọc.</span>
+          <span class="legend-items"><strong>Span</strong><i class="sw sw-red"></i>chữ<i class="sw sw-violet"></i>bảng<i class="sw sw-yellow"></i>ảnh<i class="sw sw-green"></i>công thức<i class="sw sw-gray"></i>vùng bị loại</span>
+        </div>
+      </section>
+
+      <section class="card results-card" aria-labelledby="results-heading">
+        <div class="card-head"><h2 id="results-heading">Kết quả toàn tài liệu</h2></div>
+        <div class="tabs" role="tablist" aria-label="Định dạng kết quả">
+          <button role="tab" id="tab-text" class="active" aria-selected="true" aria-controls="content" data-tab="text">Văn bản</button>
+          <button role="tab" id="tab-json" aria-selected="false" aria-controls="content" data-tab="json" tabindex="-1">Content JSON</button>
+          <button role="tab" id="tab-log" aria-selected="false" aria-controls="content" data-tab="log" tabindex="-1">Nhật ký engine</button>
+        </div>
+        <pre id="content" class="content" tabindex="0" role="tabpanel" aria-labelledby="tab-text"></pre>
+        <div id="artifacts" class="artifacts hidden"></div>
+      </section>
+
+      <section id="chunk-card" class="card chunk-card hidden" aria-labelledby="chunk-heading">
+        <div class="card-head">
+          <h2 id="chunk-heading">Chunk để embedding</h2>
+          <p id="chunk-summary" class="chunk-summary"></p>
+        </div>
+        <p id="chunk-message" class="pane-message" role="status"></p>
+        <div id="chunk-body" class="chunk-body hidden">
+          <div class="compare-pane">
+            <div class="pane-controls">
+              <label for="chunk-page">Trang</label><select id="chunk-page"></select>
+              <span class="chunk-hint">Mỗi khung là một khối OCR; cùng màu là cùng chunk. Nét đứt: phần đoạn văn chạy sang cột khác.</span>
+            </div>
+            <div id="chunk-pages" class="viewport" tabindex="0" aria-label="Trang có khung chunk"></div>
+          </div>
+          <div class="compare-pane">
+            <div class="pane-controls">
+              <label for="chunk-filter">Lọc</label>
+              <select id="chunk-filter"><option value="all">Tất cả chunk</option><option value="page">Chỉ trang đang chọn</option><option value="flag">Chunk cần xem lại</option></select>
+            </div>
+            <div id="chunk-list" class="viewport chunk-list" tabindex="0" aria-label="Danh sách chunk"></div>
+          </div>
+        </div>
+        <details class="chunk-rules">
+          <summary>Thuật toán chuẩn hóa và chia chunk</summary>
+          <ul>
+            <li>Đầu vào là content_list.json: khối layout của MinerU theo thứ tự đọc. Header, footer, số trang không thành chunk.</li>
+            <li>Làm sạch: Unicode NFC, bỏ ký tự vô hình, nối ngắt dòng, bỏ escape markdown, thống nhất dấu thanh oa/oe/uy (hoà → hòa). Không sửa lỗi nhận dạng.</li>
+            <li>Bảng: mỗi hàng thành "Cột: giá trị; …"; bảng dài chia theo nhóm hàng, mỗi phần lặp lại caption hoặc tên mục.</li>
+            <li>Khối dài hơn ngân sách token cắt theo câu, chồng lấn 1 câu. Tiêu đề gắn vào đoạn ngay sau. Khối ngắn gộp với khối liền kề cùng trang, cùng cột, cùng mục.</li>
+            <li>embedText = 2 cấp mục cuối + text (dòng chữ màu trong thẻ). Token đếm bằng tokenizer BGE-M3 nếu có.</li>
+            <li>Cờ "cần xem lại": đoạn không giống tiếng Việt hay tiếng Anh (nhiều khả năng OCR rác), hoặc có ký tự “?” VietOCR không đọc được.</li>
+          </ul>
+        </details>
+      </section>
+
+      <details id="crop-details" class="card crop-card-wrap hidden">
+        <summary><span>Ảnh crop thực tế đưa vào VietOCR</span><span id="crop-count" class="count">—</span></summary>
+        <p class="crop-explanation">Theo thứ tự gọi recognizer, không theo số trang. Có thể gồm chữ trong bảng, vùng lặp hoặc vùng bị loại khỏi kết quả cuối.</p>
+        <div id="crop-list" class="crop-grid"></div>
+        <div class="pane-controls pager"><button id="crop-prev" class="btn btn--secondary btn--sm" aria-label="Nhóm crop trước">Trước</button><span id="crop-range">Chưa có crop</span><button id="crop-next" class="btn btn--secondary btn--sm" aria-label="Nhóm crop sau">Sau</button></div>
+        <p id="crop-warning" class="crop-warning"></p>
+      </details>
+    </div>
+
+    <footer class="page-foot">File và kết quả lưu trên máy chạy engine · bản kiểm thử một người dùng, không xác thực</footer>
+  </main>
+</div>
+</body>
+</html>

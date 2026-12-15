@@ -1,0 +1,3 @@
+[tool.pytest.ini_options]
+markers = ["model: cần model ONNX thật (tools/fetch_models.sh)"]
+testpaths = ["tests"]

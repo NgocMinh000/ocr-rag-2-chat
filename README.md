@@ -1,55 +1,80 @@
-# MinerU–VietOCR — bộ bàn giao độc lập
+# ocr-rag-2-chat
 
-Ngày bàn giao: **02/12/2026**, múi giờ Asia/Saigon.
-
-Đây là snapshot pipeline hiện có, **không phải một phiên bản nâng cấp model**.
-Không Docker, không token, không fine-tune và không yêu cầu hệ thống lưu trữ ngoài.
-
-## Bắt đầu ở đâu?
-
-1. Đọc [hướng dẫn toàn bộ dự án](HUONG_DAN_TOAN_BO_DU_AN.md).
-2. Đọc [các giới hạn/lỗi đã biết](docs/KNOWN_ISSUES.md) trước khi đánh giá kết quả.
-3. Chuyển **toàn bộ thư mục này**, không chuyển `.venv` từ máy khác.
-4. Kiểm tra SHA, môi trường, cài offline, rồi chạy:
-
-```bash
-cd /duong/dan/mineru-vietocr-20261202
-python3 tools/verify_handoff.py
-python3 tools/preflight.py
-cd engine
-bash bin/install.sh
-bash bin/engine.sh doctor
-bash bin/serve.sh --host 127.0.0.1 --port 8765
-```
-
-Web tại `http://127.0.0.1:8765/`. Chờ `/health/ready` trả 200 trước khi OCR.
-Chỉ kiểm tra/cài đặt không tự khởi động web; lệnh `serve.sh` mới khởi động.
-
-## Cấu trúc
+Service đọc tài liệu tiếng Việt (PDF, ảnh, Office) thành văn bản có cấu trúc, rồi chia chunk để đưa vào
+tìm kiếm ngữ nghĩa (RAG) cho chat. Chạy độc lập trên một máy GPU: một API HTTP, một GPU worker thường trực
+và một web để kiểm tra kết quả.
 
 ```text
-mineru-vietocr-20261202/
-├── README.md                       Đọc trước
-├── HUONG_DAN_TOAN_BO_DU_AN.md       Cài đặt, kiến trúc, CLI/API/web, phát triển
-├── docs/                          Bàn giao và giới hạn đã biết
-├── engine/                        Gói chạy offline: models, wheels, bin, config
-├── source/mineru-vietocr/          Snapshot mã nguồn, tests và toàn bộ docs gốc
-├── tools/                         Kiểm tra môi trường, checksum và tạo snapshot
-├── verification/                  Kết quả kiểm tra bản bàn giao
-├── RELEASE.json                   Phiên bản/phạm vi và trạng thái nghiệm thu
-└── SHA256SUMS                     SHA-256 tất cả file bàn giao, trừ chính nó
+tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk (ocr-chunk-v2) ─► [embedding → vector store → chat]
+            src/mineru, src/mineru_vietocr_engine    src/ocr_chunking                   chưa làm
 ```
 
-`engine/` là gói server **1.0.0**, MinerU **3.4.0**, VietOCR **0.3.13**,
-Torch **2.11.0+cu130**, Python **3.12**, nhắm Ubuntu **24.04 x86_64** và NVIDIA.
-Không phải executable chạy trên mọi OS. Ubuntu 20.04 không tương thích wheelhouse
-hiện tại; Conda Python không thay thế glibc của hệ điều hành.
+| Bước | Trạng thái |
+|---|---|
+| OCR: tự xoay trang, nắn phẳng ảnh cong, layout, bảng, công thức, VietOCR | Chạy được (CLI, API, web) |
+| Chuẩn hóa văn bản và chunk theo token BGE-M3 | Chạy được (CLI, endpoint của web, tab Chunk) |
+| Embedding, lưu vector (Qdrant), truy vấn cho chat | Chưa làm |
 
-Không chứa CV cá nhân, tài liệu upload, kết quả OCR thực, database job, log của
-người dùng, `.venv`, secrets hoặc dataset huấn luyện. Chỉ có fixture kiểm thử mẫu.
-Các thư mục `source/mineru-vietocr/service/`, `deploy/`, `docs/service/` là phần
-thiết kế/triển khai cũ, **không tham gia luồng chạy mặc định**. Xem
-[phạm vi và cách chuyển giao](docs/HANDOFF.md).
+## Cấu trúc thư mục
 
-Giữ nguyên `engine/LICENSE.md`, `engine/THIRD_PARTY_NOTICES.md` và các giấy phép
-trong source/wheel; kiểm tra điều kiện phân phối model khi chia sẻ tiếp.
+```text
+ocr-rag-2-chat/
+├── src/
+│   ├── mineru/                  MinerU 3.4.0 đã sửa để nhận dạng dòng chữ bằng VietOCR
+│   ├── mineru_vietocr_engine/   Service OCR: CLI, API (FastAPI), GPU worker, hàng đợi SQLite, xoay/nắn trang
+│   ├── ocr_chunking/            Chuẩn hóa output OCR và chia chunk để embedding
+│   └── web_demo/                Web kiểm tra (static) + render preview; server phục vụ tại /
+├── bin/          Lệnh vận hành: install, serve, engine (CLI), smoke, tải model phụ
+├── config/       Mẫu env, unit systemd, ràng buộc phiên bản, SHA-256 model, mẫu fine-tune
+├── docs/         Tài liệu (xem bảng bên dưới)
+├── examples/     Ảnh kiểm thử, kết quả chuẩn, Python client
+├── tests/        Unit test (pytest)
+├── tools/        Công cụ phát triển: đánh giá OCR/chunk, đo thời gian, smoke, xuất OpenAPI
+├── experiments/  Mã thử nghiệm (src/ không dùng tới)
+│
+├── .venv/        (không có trong git) môi trường Python, tạo bằng bin/install.sh
+├── models/       (không có trong git) model MinerU, VietOCR, xoay trang, nắn phẳng
+├── var/          (không có trong git) dữ liệu chạy của server: job, SQLite, log
+└── data/         (không có trong git) dữ liệu thử nghiệm: mẫu, ground truth, kết quả đo
+```
+
+## Bắt đầu nhanh
+
+```bash
+bin/install.sh                                   # một lần; xem docs/INSTALL.md (cần models/)
+bin/serve.sh --host 127.0.0.1 --port 8765        # API + web, chờ /health/ready trả 200
+bin/engine.sh run --input FILE.pdf --output data/runs/demo/FILE --parse-method ocr   # hoặc CLI một file
+.venv/bin/python -m ocr_chunking data/runs/demo/FILE --out data/runs/demo/chunks     # chunk kết quả CLI
+.venv/bin/python -m pytest                       # unit test
+```
+
+Web tại `http://127.0.0.1:8765/`. Từ máy khác dùng SSH tunnel:
+`ssh -N -L 8765:127.0.0.1:8765 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
+Không chạy CLI OCR cùng lúc với server trên cùng GPU.
+
+## Tài liệu
+
+| Tài liệu | Nội dung |
+|---|---|
+| [docs/INSTALL.md](docs/INSTALL.md) | Yêu cầu máy, cài đặt, model, chuyển thư mục, phát triển |
+| [docs/USAGE.md](docs/USAGE.md) | CLI, web, gọi API, định dạng và giới hạn, lỗi thường gặp |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc service và bản đồ mã nguồn |
+| [docs/CHUNKING.md](docs/CHUNKING.md) | Quy tắc chuẩn hóa, chia chunk, schema unit |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | Cách đo chất lượng/tốc độ và kết quả hiện tại |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Biến môi trường, systemd, mạng, phục hồi |
+| [docs/API.md](docs/API.md), [docs/openapi.json](docs/openapi.json) | Hợp đồng HTTP API |
+| [docs/WEB_DEMO.md](docs/WEB_DEMO.md) | Web kiểm tra: đối chiếu hai cột, tab Chunk |
+| [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) | Giới hạn và lỗi đã biết |
+| [docs/design/](docs/design/) | Thiết kế và số liệu: tích hợp VietOCR, tự xoay, nắn phẳng |
+| [docs/VALIDATION.md](docs/VALIDATION.md), [docs/FINETUNING.md](docs/FINETUNING.md) | Kiểm chứng lịch sử, quyết định không fine-tune |
+| [CHANGELOG.md](CHANGELOG.md) | Lịch sử thay đổi |
+
+## Phiên bản và giấy phép
+
+Server 1.0.0, MinerU 3.4.0 (đã sửa), VietOCR 0.3.13 (`vgg_transformer`, không fine-tune),
+Torch 2.11.0+cu126, Python 3.12, Ubuntu 24.04 x86_64, NVIDIA GPU (đang chạy trên Tesla V100 32 GB).
+Package Python vẫn mang tên `mineru` để manifest kết quả báo đúng phiên bản MinerU.
+
+Repo này được gom từ `mineru-vietocr-engine` và các lab `mineru-vietocr-*` ngày 15/12/2026; lịch sử git
+của engine được giữ nguyên. Giấy phép: [LICENSE.md](LICENSE.md) (MinerU) và
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); kiểm tra điều kiện phân phối model khi chia sẻ tiếp.

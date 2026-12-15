@@ -1,16 +1,10 @@
-# Large offline assets: distributed separately, not in git (GitHub 100 MB/file limit)
-engine/wheels/
-engine/models/
+# Môi trường và model (lớn, cài/chép riêng: xem docs/INSTALL.md)
+/.venv/
+/models/
 
-# Local runtime state
-engine/.venv/
-.venv/
-engine/engine-data/
-engine-data/
-*.sqlite3
-*.sqlite3-wal
-*.sqlite3-shm
-*.lock
+# Trạng thái chạy của engine (job, SQLite, log) và dữ liệu thử nghiệm (mẫu, kết quả đo)
+/var/
+/data/
 
 # Python / tooling
 __pycache__/
@@ -21,13 +15,10 @@ build/
 dist/
 .taste-skill/
 
-# Secrets and editor noise
+# Bí mật và rác editor
 .env
 *.pem
 *.key
 .DS_Store
 .vscode/
 .idea/
-
-# Extra models fetched at install time (checksum-pinned, see engine/bin/fetch-orientation-model.sh)
-engine/models-extra/
