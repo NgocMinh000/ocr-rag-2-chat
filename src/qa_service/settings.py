@@ -19,6 +19,8 @@ class Settings:
     search_threads: int = 4                   # luồng CPU embed câu hỏi
     rerank_model_dir: Path | None = None      # rỗng: <bundle>/models/bge-reranker-v2-m3
     rerank_device: str = "cuda:0"
+    rerank_text: str = "section"              # text | section | header; section tốt nhất (docs/EVALUATION.md)
+    rerank: bool = True                       # off: chỉ truy hồi, không nạp reranker
     llm_url: str = "http://127.0.0.1:8090/v1"
     llm_model: str = "qwen3.5-4b"
     llm_timeout: int = 120
@@ -26,8 +28,10 @@ class Settings:
     analyze: str = "auto"                     # auto (chỉ khi có lịch sử) | always | off
     candidates: int = 30
     top_k: int = 5
-    evidence_threshold: float = 0.0           # bước 4 chốt; 0 = chưa lọc
-    min_rerank: float = 0.0
+    # Điểm rerank cao nhất < ngưỡng → insufficient_evidence, không gọi LLM. Chốt 18/12/2026 (docs/EVALUATION.md):
+    # câu có đáp án thấp nhất 0.097, câu ngoài phạm vi cao nhất 0.044.
+    evidence_threshold: float = 0.05
+    min_rerank: float = 0.02                  # nguồn dưới điểm này không đưa vào prompt
     context_tokens: int = 2500
     llm_tokenizer: Path | None = None         # tokenizer Qwen để đếm token prompt; rỗng: ước lượng
 
@@ -57,6 +61,8 @@ class Settings:
                    search_threads=env_int("QA_SEARCH_THREADS", cls.search_threads),
                    rerank_model_dir=optional_path("QA_RERANK_MODEL"),
                    rerank_device=env_str("QA_RERANK_DEVICE", cls.rerank_device),
+                   rerank_text=env_choice("QA_RERANK_TEXT", cls.rerank_text, ("text", "section", "header")),
+                   rerank=env_choice("QA_RERANK", "on", ("on", "off")) == "on",
                    llm_url=env_url("QA_LLM_URL", cls.llm_url),
                    llm_model=env_str("QA_LLM_MODEL", cls.llm_model),
                    llm_timeout=env_int("QA_LLM_TIMEOUT", cls.llm_timeout),

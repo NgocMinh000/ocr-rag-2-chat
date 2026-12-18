@@ -96,7 +96,7 @@ Một máy: Tesla V100-SXM2 32 GB (compute 7.0: không BF16, không FlashAttenti
 | LLM Qwen3.5-4B (`:8090`) | 9.1 GB | fp16, SDPA, khóa toàn cục: **một request một lúc**, không stream, tối đa 1024 token ra |
 | App khác của `sysadmin` (`:8000`) | 2.0 GB | không thuộc repo |
 | Service 1 GPU worker (OCR + BGE-M3) | ~2.9 GB | |
-| Reranker `bge-reranker-v2-m3` (qa, dự kiến) | ~1.2–2 GB | fp16 |
+| Reranker `bge-reranker-v2-m3` (qa) | 1.5 GB (đo) | fp16; rerank 30 ứng viên 90–125 ms |
 | **Tổng dự kiến** | **~16 GB / 32 GB** | Bộ nhớ đủ; điểm nghẽn là **sức tính** dùng chung |
 
 Đo ngày 18/12/2026: một request 1.429 token vào, 148 token ra tới `:8090` mất **11 s**. Ước tính thô một câu
@@ -289,7 +289,8 @@ question + history
 | `QA_ANALYZE` | `auto` (`always` / `off`) | so độ trễ và độ đúng câu hỏi nối tiếp ở bước 8 |
 | `QA_CANDIDATES` | 30 | |
 | `QA_TOP_K` | 5 | |
-| `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` | hiệu chỉnh ở bước 4 | chọn ngưỡng sao cho ≥ 95% câu có đáp án không bị từ chối nhầm, đo tỉ lệ từ chối đúng câu ngoài phạm vi |
+| `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` | 0.05, 0.02 (chốt ở bước 4) | 0 câu có đáp án bị từ chối nhầm, 20/20 câu ngoài phạm vi bị từ chối ([EVALUATION.md](EVALUATION.md#rerank-và-ngưỡng-dẫn-chứng-service-qa)); xem lại ở bước 8 |
+| `QA_RERANK_TEXT` | `section` (chốt ở bước 4) | mục + text; `header` làm kém đi |
 | `QA_CONTEXT_TOKENS` | 2.500 | đếm bằng tokenizer Qwen (`/data/llm/models/Qwen3.5-4B`, đọc được), dự phòng ước lượng ký tự/3 |
 | `QA_LLM_TIMEOUT` | 120 s | |
 | `QA_MAX_WAITING` | 3 | quá số người chờ LLM → `busy` (HTTP 503, `Retry-After`) |
@@ -346,7 +347,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 1 | Tài liệu này | 0 | xong |
 | 2 | Nền chung: contracts, bố cục, script, cổng | 1 | xong |
 | 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | xong |
-| 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | vừa |
+| 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | xong |
 | 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | lớn |
 | 6 | mini_backend | 2, 3 | vừa |
 | 7 | chat service + UI | 5, 6 | lớn |
@@ -402,29 +403,35 @@ Test: xóa (point biến mất, tài liệu khác giữ nguyên, xóa lại khô
 có job, index lại sau khi xóa, Qdrant lỗi → 503 và không đánh dấu), `search=off` và đọc từ môi trường,
 `page_headers` có trong payload nhưng không nằm trong văn bản được embed.
 
-### Bước 4: qa phần truy hồi
+### Bước 4: qa phần truy hồi (xong 18/12/2026)
 
-Việc:
-1. `qa_service/retrieval.py`: dùng lại `ocr_index.search()` (BGE-M3 CPU, `QA_SEARCH_THREADS=4`), nạp nền lúc
-   khởi động như Service 1 đang làm. Kiểm `embed_model` của collection (đọc 1 point) khớp `EMBED_MODEL`.
-2. `bin/fetch-reranker-model.sh`: tải `BAAI/bge-reranker-v2-m3` (ghim commit + SHA-256 như
-   `fetch-embedding-model.sh`) vào `models/bge-reranker-v2-m3`; ghi giấy phép vào `THIRD_PARTY_NOTICES.md`.
-3. `qa_service/rerank.py`: `Reranker.score(query, texts) -> list[float]` (sigmoid logit), batch 16, fp16 trên GPU,
-   giới hạn 512 token mỗi cặp. Dùng `embedText` hay `text`: thử cả hai ở bước 4.5.
-4. Gộp chunk liền kề cùng tài liệu (`reading_order` liên tiếp, cùng `page` hoặc trang kế) thành một nguồn, giữ
-   danh sách `unit_id` và `bboxes`.
-5. Mở rộng bộ đánh giá: `data/eval/queries.jsonl` (40 câu có đáp án) + **20 câu không có đáp án trong kho**
-   (`"answerable": false`). Sửa `tools/eval/eval_retrieval.py` để chạy qua qa `/v1/retrieve` với `rerank` bật/tắt,
-   in hit@1, hit@5, MRR và phân bố điểm rerank cao nhất của hai nhóm câu.
-6. Chốt `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` từ phân bố đó; ghi số đo vào `docs/EVALUATION.md`.
-7. Header trang: thêm vài câu chỉ khớp với header (ví dụ hỏi số liệu của "Thủy sản Mekong quý 2/2025") vào bộ đánh
-   giá; so (a) như hiện tại với (b) thêm `page_headers` vào văn bản đưa cho reranker, và nếu (b) chưa đủ thì
-   (c) thêm header vào `embedText` (đổi `policy` chunk, phải index lại). Chọn phương án đơn giản nhất đạt hit@5.
-8. `bin/up.sh`: chạy Service 1 với `--search off` khi qa đã có `/v1/retrieve`; web demo vẫn dùng được phần OCR.
+Đã làm:
+1. `qa_service/retrieval.py`: `Retriever` dùng lại `ocr_index.search()` (BGE-M3 trên CPU, 4 luồng), lấy 30 ứng viên
+   hybrid, rerank, gộp chunk liền kề (cùng tài liệu, cùng trang, `reading_order` liên tiếp; khác trang thì không gộp
+   để ô tô sáng trên ảnh trang vẫn đúng). `check_collection()` so `embed_model` của point mẫu với `EMBED_MODEL`;
+   collection chưa có = kho rỗng, vẫn ready.
+2. `bin/fetch-reranker-model.sh`: `BAAI/bge-reranker-v2-m3` commit `953dc6f` (Apache-2.0), SHA-256 từng file;
+   `bin/install.sh` gọi nó; giấy phép trong `THIRD_PARTY_NOTICES.md`.
+3. `qa_service/rerank.py`: cross-encoder, sigmoid của logit, batch 16, tối đa 512 token mỗi cặp, fp16 trên GPU
+   (~1.5 GB VRAM), warm-up lúc nạp. Văn bản đưa cho reranker chọn bằng `QA_RERANK_TEXT`.
+4. `POST /v1/retrieve` (hợp đồng `RetrieveRequest`/`RetrieveResult`, thêm `timing_ms` và `top_rerank`); model nạp nền
+   lúc khởi động; một truy vấn một lúc. `/v1/retrieve` **không** lọc theo `QA_MIN_RERANK` (để debug, đánh giá);
+   lọc ở `/v1/answer`.
+5. Bộ đánh giá 65 câu (+5 câu header, +20 câu ngoài phạm vi); `tools/eval/eval_retrieval.py --target qa` in phân
+   bố điểm rerank và bảng ngưỡng; `tools/eval/index_eval_set.py` index lại bộ tài liệu đánh giá (có tùy chọn thí
+   nghiệm `--embed-headers`).
+6. Kết quả ([EVALUATION.md](EVALUATION.md#rerank-và-ngưỡng-dẫn-chứng-service-qa)): hit@1 0.800 → **0.978**, hit@5 giữ
+   1.000; `QA_EVIDENCE_THRESHOLD=0.05` (câu có đáp án thấp nhất 0.097, câu ngoài phạm vi cao nhất 0.044),
+   `QA_MIN_RERANK=0.02`, `QA_RERANK_TEXT=section`.
+7. Header trang: phương án (a) đủ (5/5 câu header trong top 5, 5/5 ở hạng 1 sau rerank); (b) đưa header vào văn
+   bản rerank làm kém đi; không cần (c) embed header. Header chỉ đưa vào prompt ở bước 5.
+8. `bin/up.sh` chạy Service 1 với `--search off`.
 
-Xong khi: `/v1/retrieve` chạy; rerank không làm hit@5 tụt so với hybrid (1.000) và cải thiện hit@1 (hiện 0.800),
-hoặc ghi rõ nếu không; có ngưỡng đã chọn và lý do; thời gian rerank 30 ứng viên trên V100 được đo (mục tiêu
-< 300 ms). Test: retrieval với Qdrant local mode (như `tests/test_index.py`), reranker giả.
+Test (`tests/test_qa_retrieval.py`): văn bản rerank theo từng kiểu, gộp chunk liền kề, rerank đổi thứ tự và lọc,
+không rerank, lọc `document_ids`, kiểm collection (rỗng, đúng, sai model), `/v1/retrieve` và health, thiếu model → 503.
+
+Còn lại cho bước 8: ngưỡng có khoảng cách hẹp và được chọn trên câu hỏi soạn sau khi đọc tài liệu; xem lại bằng câu
+hỏi thật.
 
 ### Bước 5: qa phần trả lời
 

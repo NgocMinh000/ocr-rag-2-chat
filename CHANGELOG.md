@@ -1,5 +1,15 @@
 # Changelog
 
+## Service qa: truy hồi + rerank (bước 4) — 2026-12-18
+
+- `POST /v1/retrieve` của qa: BGE-M3 trên CPU → Qdrant hybrid (30 ứng viên) → `bge-reranker-v2-m3` fp16 trên GPU
+  → gộp chunk liền kề cùng trang; `/health/ready` kiểm model, Qdrant và `embed_model` của collection.
+- `bin/fetch-reranker-model.sh` (commit `953dc6f`, SHA-256), `bin/install.sh` gọi nó.
+- Đo trên 65 câu (thêm câu header và 20 câu ngoài phạm vi): rerank nâng hit@1 0.800 → 0.978; chốt
+  `QA_RERANK_TEXT=section`, `QA_EVIDENCE_THRESHOLD=0.05`, `QA_MIN_RERANK=0.02`; header trang không embed.
+- `tools/eval/eval_retrieval.py --target qa` (ngưỡng, phân bố điểm), `tools/eval/index_eval_set.py`.
+- `bin/up.sh` chạy Service 1 với `--search off` (qa đảm nhận tìm kiếm).
+
 ## Tách 3 service: bước 2–3 — 2026-12-18
 
 - Thiết kế và kế hoạch: [docs/SERVICES.md](docs/SERVICES.md) (ocr, qa, chat + backend tạm).

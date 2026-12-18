@@ -64,4 +64,5 @@ Kết quả đánh giá chất lượng tìm kiếm: [EVALUATION.md](EVALUATION.
   chunk. Có embed header hay không sẽ đo ở bước 4 của [SERVICES.md](SERVICES.md).
 - Xóa tài liệu: `DELETE /v1/documents/{document_id}` ([API.md](API.md#xóa-tài-liệu-khỏi-chỉ-mục)).
 - Không có phân quyền theo tài liệu/người dùng: ai gọi được API thì tìm được mọi tài liệu đã index.
-- Chưa có reranker; chưa có bước chat (LLM).
+- Rerank và ngưỡng dẫn chứng nằm ở service qa (`/v1/retrieve`, [SERVICES.md](SERVICES.md)), không ở `/v1/search`;
+  số đo: [EVALUATION.md](EVALUATION.md#rerank-và-ngưỡng-dẫn-chứng-service-qa).

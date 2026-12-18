@@ -14,7 +14,8 @@ tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─�
 | OCR: tự xoay trang, nắn phẳng ảnh cong, layout, bảng, công thức, VietOCR | Chạy được (CLI, API, web) |
 | Chuẩn hóa văn bản và chunk theo token BGE-M3 | Chạy được (CLI, endpoint của web, tab Chunk) |
 | Embedding BGE-M3 (dense + sparse), lưu Qdrant, tìm kiếm hybrid | Chạy được (tự index sau OCR, `POST /v1/search`, ô tìm trên web) |
-| Chat (LLM trả lời dựa trên kết quả tìm kiếm) | Chưa làm |
+| Service qa: truy hồi + rerank (`bge-reranker-v2-m3`), ngưỡng dẫn chứng | Chạy được (`POST /v1/retrieve`, cổng 8782) |
+| Hỏi đáp bằng LLM, chat, backend tạm | Đang làm, xem [docs/SERVICES.md](docs/SERVICES.md) |
 
 ## Cấu trúc thư mục
 

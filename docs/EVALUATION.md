@@ -101,3 +101,48 @@ Kết quả 2026-12-15 (V100, BGE-M3 `5617a9f`, chunk `ocr-chunk-v2`, câu hỏi
   8 câu từ khóa cả ba mode đều hit@5 = 1.0.
 - Dense trượt q02 (câu hỏi tóm tắt kết quả, chunk "TÓM TẮT" ở hạng 7, hạng 1 là đoạn "Tương quan…" cũng
   trả lời đúng ý). `vi_academicpaper_17` là một trang của chính bài `ctu_6782`, nên cả hai được chấp nhận.
+
+## Rerank và ngưỡng dẫn chứng (service qa)
+
+Bộ câu hỏi mở rộng ngày 18/12/2026 lên 65 câu (bản 40 câu giữ ở `data/eval/queries.v1.jsonl`): thêm 5 câu
+`header` (chỉ rõ tên tạp chí, công ty và kỳ báo cáo, tên sách, vốn chỉ nằm ở header trang) và 20 câu `out_of_scope`
+(`"answerable": false`, không có đáp án trong kho; 6 câu gần chủ đề để làm khó: tỷ giá Euro khi kho có slide về USD,
+giống lúa ST25 khi kho có bài về màu gạo, hướng đặt bàn thờ khi kho có sách tử vi, doanh thu Vinamilk khi kho có báo
+cáo tài chính…). Collection đánh giá được index lại để có `page_headers`.
+
+```bash
+.venv/bin/python tools/eval/index_eval_set.py --data data/runs/eval-index/engine-data --collection eval_chunks
+QA_QDRANT_COLLECTION=eval_chunks bin/up.sh start qa        # chờ /health/ready
+.venv/bin/python tools/eval/eval_retrieval.py --queries data/eval/queries.jsonl --target qa \
+    --modes hybrid,hybrid+rerank --out data/eval/report-qa.json
+```
+
+Kết quả (V100, `bge-reranker-v2-m3` `953dc6f` fp16 trên GPU, 30 ứng viên, 45 câu có đáp án):
+
+| Cấu hình | hit@1 | hit@5 | MRR@10 | Trung vị |
+|---|---:|---:|---:|---:|
+| hybrid (không rerank) | 0.800 | 1.000 | 0.893 | 190 ms |
+| hybrid + rerank, văn bản `section` (mục + text) | **0.978** | 1.000 | **0.989** | 293 ms |
+| hybrid + rerank, văn bản `text` | 0.978 | 1.000 | 0.989 | 295 ms |
+| hybrid + rerank, văn bản `header` (header trang + mục + text) | 0.956 | 1.000 | 0.978 | 305 ms |
+
+- Rerank đưa hit@1 từ 0.800 lên 0.978; chỉ q35 (vận chuyển thuốc qua màng) còn ở hạng 2. Rerank 30 ứng viên mất
+  90–125 ms, chiếm ~1.5 GB VRAM.
+- 5 câu `header` đều trong top 5 ngay cả khi không rerank: câu hỏi còn có từ khóa của nội dung. Thêm header vào
+  văn bản rerank làm kém đi (một câu header tụt hạng, một câu có đáp án chỉ còn điểm 0.011), nên **không** đưa
+  header vào văn bản rerank và **không** embed header; header chỉ đưa vào prompt (bước 5).
+- Chọn `QA_RERANK_TEXT=section`: cùng độ đúng với `text` nhưng tách hai nhóm câu tốt hơn (dưới).
+
+Điểm rerank cao nhất của mỗi câu (`section`): câu có đáp án thấp nhất **0.097** (h02, bảng số liệu tài chính),
+10% thấp nhất ≤ 0.585, trung vị 0.987; câu ngoài phạm vi cao nhất **0.044** (o17, hướng đặt bàn thờ → đoạn ngũ
+hành của sách tử vi), trung vị 0.002. Với `text`, một câu ngoài phạm vi lên 0.233.
+
+| Ngưỡng `QA_EVIDENCE_THRESHOLD` | 0.01 | 0.02 | **0.05** | 0.1 | 0.2 | 0.5 |
+|---|---:|---:|---:|---:|---:|---:|
+| Câu có đáp án bị từ chối nhầm | 0 | 0 | **0** | 0.022 | 0.044 | 0.089 |
+| Câu ngoài phạm vi bị từ chối đúng | 0.60 | 0.90 | **1.00** | 1.00 | 1.00 | 1.00 |
+
+Chọn **0.05**: tách hết hai nhóm trên bộ này. Khoảng cách hẹp (0.044 với 0.097) và câu hỏi được soạn sau khi đọc
+tài liệu, nên ngưỡng cần xem lại với câu hỏi thật ở bước 8; khi lệch, nên nghiêng về phía trả lời (LLM vẫn được
+dặn nói "không đủ thông tin"). `QA_MIN_RERANK=0.02`: nguồn phụ dưới mức này không vào prompt (ví dụ câu về
+anthocyanin: nguồn 1 được 0.991, các nguồn sau ≤ 0.029).

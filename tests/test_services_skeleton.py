@@ -43,11 +43,15 @@ def test_backend_health(backend_settings):
 
 
 def test_qa_ready_needs_qdrant_not_llm(tmp_path):
+    class Stub:  # retriever đã nạp, kho rỗng
+        def check_collection(self):
+            return {"ok": True, "points": 0}
+
     settings = QASettings(bundle=tmp_path)
-    with TestClient(create_qa(settings, http=fake_http({"127.0.0.1:6333"}))) as client:
+    with TestClient(create_qa(settings, http=fake_http({"127.0.0.1:6333"}), retriever=Stub())) as client:
         body = client.get("/health/ready").json()
         assert body["status"] == "ready" and body["checks"]["llm"]["ok"] is False
-    with TestClient(create_qa(settings, http=fake_http({"127.0.0.1:8090"}))) as client:
+    with TestClient(create_qa(settings, http=fake_http({"127.0.0.1:8090"}), retriever=Stub())) as client:
         assert client.get("/health/ready").status_code == 503
 
 

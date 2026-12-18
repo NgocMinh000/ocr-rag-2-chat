@@ -64,6 +64,15 @@ Multi-Granularity Text Embeddings Through Self-Knowledge Distillation", 2024), t
 
 Upstream: <https://huggingface.co/BAAI/bge-m3>, <https://github.com/FlagOpen/FlagEmbedding>
 
+## bge-reranker-v2-m3 (rerank, service qa)
+
+Model `BAAI/bge-reranker-v2-m3` (cross-encoder khởi tạo từ BGE-M3), tải lúc cài đặt bằng
+`bin/fetch-reranker-model.sh` vào `models/bge-reranker-v2-m3/`, không nằm trong git. Ghim commit Hugging Face
+`953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`, SHA-256 từng file trong script. Chạy bằng transformers
+(`AutoModelForSequenceClassification`, sigmoid của logit như FlagReranker), không chép mã FlagEmbedding.
+
+License: Apache License 2.0. Upstream: <https://huggingface.co/BAAI/bge-reranker-v2-m3>
+
 License: MIT.
 
 ## Qdrant (vector store)

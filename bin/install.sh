@@ -3,7 +3,8 @@
 # Phiên bản ghim trong config/constraints.txt. Package của repo cài dạng editable: sửa src/ là có hiệu lực,
 # không phải build wheel hay chép tay vào site-packages.
 # Model chính (models/mineru-pipeline, models/vietocr) chép sẵn vào models/ và phải khớp config/models.sha256;
-# model xoay trang và nắn phẳng tự tải về models/doc_ori, models/dewarp; BGE-M3 về models/bge-m3; Qdrant
+# model xoay trang và nắn phẳng tự tải về models/doc_ori, models/dewarp; BGE-M3 về models/bge-m3; reranker về
+# models/bge-reranker-v2-m3; Qdrant
 # (file chạy tĩnh) về .venv/bin/qdrant. Tất cả ghim phiên bản và SHA-256.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -29,6 +30,7 @@ PIP="$ROOT/.venv/bin/pip"
 "$ROOT/bin/fetch-orientation-model.sh"
 "$ROOT/bin/fetch-dewarp-models.sh"
 "$ROOT/bin/fetch-embedding-model.sh"
+"$ROOT/bin/fetch-reranker-model.sh"
 "$ROOT/bin/fetch-qdrant.sh"
 "$ROOT/bin/engine.sh" doctor
 echo 'Xong. Chạy bin/qdrant.sh rồi bin/serve.sh (API + web), hoặc bin/engine.sh run --input FILE --output THƯ_MỤC_MỚI'

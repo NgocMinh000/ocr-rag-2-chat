@@ -8,7 +8,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ocr_chunking import chunk_result
 from ocr_chunking.normalize import clean_text
@@ -58,12 +58,15 @@ def payload(unit: dict[str, Any], *, document_id: str, job_id: str, filename: st
 
 
 def index_result(result_dir: Path, *, embedder: BGEM3Embedder, store: ChunkStore, document_id: str, job_id: str,
-                 filename: str) -> dict[str, Any]:
-    """Index một thư mục kết quả engine; thay toàn bộ point cũ của document_id. Trả thông tin để lưu vào job."""
+                 filename: str, embed_text: Callable[[dict[str, Any]], str] | None = None) -> dict[str, Any]:
+    """Index một thư mục kết quả engine; thay toàn bộ point cũ của document_id. Trả thông tin để lưu vào job.
+
+    embed_text: chỉ dùng cho thí nghiệm (tools/eval), thay văn bản đem embed của mỗi unit; mặc định unit["embedText"].
+    """
     started = time.monotonic()
     chunks = chunk_result(Path(result_dir))
     units = chunks["units"]
-    vectors = embedder.encode([u["embedText"] for u in units]) if units else []
+    vectors = embedder.encode([(embed_text or (lambda u: u["embedText"]))(u) for u in units]) if units else []
     embed_seconds = time.monotonic() - started
     items = [(point_id(document_id, u["unitId"]), v, payload(u, document_id=document_id, job_id=job_id, filename=filename))
              for u, v in zip(units, vectors)]

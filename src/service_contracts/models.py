@@ -152,6 +152,8 @@ class RetrieveResult(_Response):
     query: str
     results: list[Source]
     took_ms: float
+    timing_ms: dict[str, float] = Field(default_factory=dict)   # retrieve, rerank
+    top_rerank: float | None = None           # điểm rerank cao nhất trước khi lọc; None khi không rerank
 
 
 # ---------------------------------------------------------------- sự kiện SSE của /v1/answer

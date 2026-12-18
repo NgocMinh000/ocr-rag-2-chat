@@ -41,6 +41,7 @@ Phần tìm kiếm cũng do `bin/install.sh` tải (ghim phiên bản, kiểm SH
 
 ```text
 models/bge-m3/     BAAI/bge-m3 commit 5617a9f (2.2 GB): model, sparse_linear.pt, tokenizer   bin/fetch-embedding-model.sh
+models/bge-reranker-v2-m3/  BAAI/bge-reranker-v2-m3 commit 953dc6f (2.3 GB), cho qa   bin/fetch-reranker-model.sh
 .venv/bin/qdrant   Qdrant v1.20.3, bản musl tĩnh (bản gnu cần glibc 2.43)                    bin/fetch-qdrant.sh
 ```
 

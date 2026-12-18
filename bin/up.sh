@@ -18,7 +18,7 @@ declare -A HEALTH=(
 )
 declare -A CMD=(
   [qdrant]="$ROOT/bin/qdrant.sh"
-  [ocr]="$ROOT/bin/serve.sh --host 127.0.0.1 --port 8780 --server-files $ROOT/var/files"
+  [ocr]="$ROOT/bin/serve.sh --host 127.0.0.1 --port 8780 --server-files $ROOT/var/files --search off"
   [qa]="$ROOT/bin/qa.sh"
   [backend]="$ROOT/bin/backend.sh"
   [chat]="$ROOT/bin/chat.sh"
@@ -64,7 +64,9 @@ names=("$@"); [[ ${#names[@]} -gt 0 ]] || names=("${ALL[@]}")
 for name in "${names[@]}"; do [[ -n "${HEALTH[$name]:-}" ]] || { echo "Không biết thành phần: $name" >&2; exit 2; }; done
 case $action in
   start) for name in "${names[@]}"; do start "$name"; done
-         echo "ocr cần thêm ~1 phút warm-up GPU trước khi /health/ready trả 200." ;;
+         [[ " ${names[*]} " == *" ocr "* ]] && echo "ocr cần thêm ~1 phút warm-up GPU trước khi /health/ready trả 200."
+         [[ " ${names[*]} " == *" qa "* ]] && echo "qa nạp BGE-M3 + reranker nền (~30 s) trước khi /health/ready trả 200."
+         true ;;
   stop) for (( i=${#names[@]}-1; i>=0; i-- )); do stop "${names[$i]}"; done ;;
   status) for name in "${names[@]}"; do status "$name"; done ;;
   *) echo "Dùng: bin/up.sh [start|stop|status] [qdrant ocr qa backend chat]" >&2; exit 2 ;;
