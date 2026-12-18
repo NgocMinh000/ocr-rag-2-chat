@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--url", default="http://127.0.0.1:8765")
+    p.add_argument("--url", default="http://127.0.0.1:8780")
     p.add_argument("--fixtures", type=Path, default=ROOT / "data/runs/web-demo-fixtures",
                    help="thư mục do tools/smoke_web_demo.py --prepare-only tạo")
     p.add_argument("--scan-pdf", type=Path, help="PDF scan nhiều trang cho bài kiểm tra kill worker")

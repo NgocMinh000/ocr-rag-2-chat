@@ -22,3 +22,6 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Cấu hình cục bộ của service (chép từ *.env.example)
+/config/*.env

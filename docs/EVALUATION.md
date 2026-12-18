@@ -83,7 +83,7 @@ hồi quy, không phải ước lượng chất lượng ngoài thực tế.
 ```bash
 bin/qdrant.sh &
 OCR_ENGINE_DATA=$PWD/data/runs/eval-index/engine-data OCR_ENGINE_QDRANT_COLLECTION=eval_chunks \
-  bin/serve.sh --host 127.0.0.1 --port 8765          # gửi 11 tài liệu, chờ index_state=indexed
+  bin/serve.sh --host 127.0.0.1 --port 8780          # gửi 11 tài liệu, chờ index_state=indexed
 .venv/bin/python tools/eval/eval_retrieval.py --queries data/eval/queries.jsonl --out data/eval/report.json
 ```
 

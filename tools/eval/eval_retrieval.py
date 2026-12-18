@@ -2,7 +2,7 @@
 """Đo chất lượng tìm kiếm qua API /v1/search của server đang chạy (đúng đường đi thật: embed truy vấn trên CPU).
 
   .venv/bin/python tools/eval/eval_retrieval.py --queries data/eval/queries.jsonl \
-      [--url http://127.0.0.1:8765] [--modes hybrid,dense,sparse] [--out data/eval/report.json]
+      [--url http://127.0.0.1:8780] [--modes hybrid,dense,sparse] [--out data/eval/report.json]
 
 Mỗi dòng queries.jsonl: {"id", "type", "query", "relevant": [{"document_id", "contains"}]}. Một kết quả là đúng
 khi cùng document_id và text chứa chuỗi "contains" (sau clean_text), nên không phụ thuộc unitId khi chunk lại.
@@ -58,7 +58,7 @@ def evaluate(client: httpx.Client, queries: list[dict], mode: str, limit: int = 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--queries", type=Path, required=True)
-    parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--url", default="http://127.0.0.1:8780")
     parser.add_argument("--modes", default="hybrid,dense,sparse")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()

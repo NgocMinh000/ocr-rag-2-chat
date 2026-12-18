@@ -40,11 +40,11 @@ theo thứ tự gọi recognizer, không có ánh xạ số trang và có thể 
 ## Chạy
 
 ```bash
-bin/serve.sh --host 127.0.0.1 --port 8765 [--server-files /thư/mục]
+bin/serve.sh --host 127.0.0.1 --port 8780 [--server-files /thư/mục]
 ```
 
-Mở **http://127.0.0.1:8765**, không token/không đăng nhập. Từ máy khác dùng SSH tunnel
-`ssh -N -L 8765:127.0.0.1:8765 user@server`. Đây là công cụ kiểm tra local, không có tài khoản, không
+Mở **http://127.0.0.1:8780**, không token/không đăng nhập. Từ máy khác dùng SSH tunnel
+`ssh -N -L 8780:127.0.0.1:8780 user@server`. Đây là công cụ kiểm tra local, không có tài khoản, không
 đưa ra Internet.
 
 ## Hành vi

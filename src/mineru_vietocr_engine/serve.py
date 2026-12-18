@@ -11,7 +11,7 @@ def main(argv=None):
     parser.add_argument("--bundle-root", default=os.getenv("OCR_ENGINE_BUNDLE", "."))
     parser.add_argument("--data-dir", default=os.getenv("OCR_ENGINE_DATA", "./var/engine-data"))
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8780)
     parser.add_argument("--server-files", action="append", metavar="DIR", default=None,
                         help="Allow the web UI to browse and OCR files under DIR on this server (repeatable). "
                              "Overrides OCR_ENGINE_SERVER_FILE_ROOTS.")

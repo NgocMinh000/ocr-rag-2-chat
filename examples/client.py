@@ -38,7 +38,7 @@ def run(url, source: Path, *, key, document_id="", parse_method="auto", inspecti
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
-    parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--url", default="http://127.0.0.1:8780")
     parser.add_argument("--key", default=None, help="Stable idempotency key; reuse when retrying")
     parser.add_argument("--document-id", default="")
     parser.add_argument("--parse-method", choices=("auto", "ocr"), default="auto")

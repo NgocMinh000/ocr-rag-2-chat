@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--url", default="http://127.0.0.1:8780")
     parser.add_argument("--output", type=Path, default=ROOT / "data/runs/web-demo-fixtures")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--reuse-existing", action="store_true", help="Use existing fixtures without rewriting them")

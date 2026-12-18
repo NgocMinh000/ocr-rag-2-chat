@@ -45,14 +45,15 @@ ocr-rag-2-chat/
 ```bash
 bin/install.sh                                   # một lần; xem docs/INSTALL.md (cần models/)
 bin/qdrant.sh &                                  # vector store, chỉ nghe 127.0.0.1:6333
-bin/serve.sh --host 127.0.0.1 --port 8765        # API + web, chờ /health/ready trả 200
+bin/serve.sh --host 127.0.0.1 --port 8780        # API + web, chờ /health/ready trả 200
+bin/up.sh start                                  # thay hai lệnh trên: chạy nền cả bộ (Qdrant, ocr, qa, backend, chat)
 bin/engine.sh run --input FILE.pdf --output data/runs/demo/FILE --parse-method ocr   # hoặc CLI một file
 .venv/bin/python -m ocr_chunking data/runs/demo/FILE --out data/runs/demo/chunks     # chunk kết quả CLI
 .venv/bin/python -m pytest                       # unit test
 ```
 
-Web tại `http://127.0.0.1:8765/`. Từ máy khác dùng SSH tunnel:
-`ssh -N -L 8765:127.0.0.1:8765 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
+Web tại `http://127.0.0.1:8780/`. Từ máy khác dùng SSH tunnel:
+`ssh -N -L 8780:127.0.0.1:8780 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
 Không chạy CLI OCR cùng lúc với server trên cùng GPU.
 
 ## Tài liệu

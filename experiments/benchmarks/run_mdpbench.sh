@@ -2,7 +2,7 @@
 # Submit MDPBench images to the running engine server and copy results out.
 set -u
 T=/home/minhdn/ai/mineru-vietocr-test; M=$T/mdpbench
-B=${B:-http://127.0.0.1:8765}
+B=${B:-http://127.0.0.1:8780}
 DATA=${DATA:-/home/minhdn/ai/ocr-rag-2-chat/var/engine-data}
 mkdir -p $M/results; TIMING=${TIMING:-$M/results/timing.tsv}; echo -e "image\tstatus\tseconds\tjob_id" > $TIMING
 for f in ${FILES:-$(cut -f2,3 $M/selection.tsv | tr "\t" " ")}; do

@@ -32,8 +32,8 @@ Quy tắc và schema: [CHUNKING.md](CHUNKING.md).
 
 ```bash
 bin/qdrant.sh &                                    # vector store (127.0.0.1:6333, dữ liệu ở var/qdrant)
-bin/serve.sh --host 127.0.0.1 --port 8765 [--server-files /thư/mục/tài/liệu]
-curl --fail http://127.0.0.1:8765/health/ready     # 503 khi đang warm-up, 200 khi sẵn sàng (~1 phút)
+bin/serve.sh --host 127.0.0.1 --port 8780 [--server-files /thư/mục/tài/liệu]
+curl --fail http://127.0.0.1:8780/health/ready     # 503 khi đang warm-up, 200 khi sẵn sàng (~1 phút)
 ```
 
 Dữ liệu chạy mặc định ở `var/engine-data` (đổi bằng `OCR_ENGINE_DATA`). Dừng bằng Ctrl+C trong terminal
@@ -50,11 +50,11 @@ curl --fail -X POST \
   -H 'Idempotency-Key: document-123-revision-1' \
   -H 'Content-Type: application/octet-stream' \
   --data-binary @/data/a.pdf \
-  'http://127.0.0.1:8765/v1/ocr/jobs?filename=a.pdf&document_id=123&parse_method=auto'
-curl --fail http://127.0.0.1:8765/v1/ocr/jobs/JOB_ID            # trạng thái
-curl --fail http://127.0.0.1:8765/v1/ocr/jobs/JOB_ID/result     # kết quả (?include_content=false)
-curl --fail http://127.0.0.1:8765/api/jobs/JOB_ID/chunks        # chunk (endpoint của web, ngoài OpenAPI)
-curl --fail -X POST http://127.0.0.1:8765/v1/search -H 'Content-Type: application/json' \
+  'http://127.0.0.1:8780/v1/ocr/jobs?filename=a.pdf&document_id=123&parse_method=auto'
+curl --fail http://127.0.0.1:8780/v1/ocr/jobs/JOB_ID            # trạng thái
+curl --fail http://127.0.0.1:8780/v1/ocr/jobs/JOB_ID/result     # kết quả (?include_content=false)
+curl --fail http://127.0.0.1:8780/api/jobs/JOB_ID/chunks        # chunk (endpoint của web, ngoài OpenAPI)
+curl --fail -X POST http://127.0.0.1:8780/v1/search -H 'Content-Type: application/json' \
   -d '{"query": "giống lúa nào có hàm lượng polyphenol cao nhất", "limit": 5}'   # tìm chunk
 ```
 

@@ -14,7 +14,7 @@ Không tự cài systemd/unit/driver vào máy trong quá trình build.
 sudo systemctl daemon-reload
 sudo systemctl enable --now ocr-rag-2-chat
 sudo journalctl -u ocr-rag-2-chat -f
-curl --fail http://127.0.0.1:8765/health/ready
+curl --fail http://127.0.0.1:8780/health/ready
 ```
 
 CLI hỗ trợ --host/--port/--bundle-root/--data-dir. Env:
@@ -51,7 +51,7 @@ dữ liệu dẫn xuất từ kết quả OCR). Tài nguyên đo trên V100 (202
 cho BGE-M3 fp16 (tổng khoảng 2.9 GB khi chạy), API process khoảng 2.2 GB RAM cho BGE-M3 trên CPU.
 
 Chọn file có sẵn trên server (tab "Trên server" của web): khởi động bằng
-`./bin/serve.sh --host 127.0.0.1 --port 8765 --server-files /đường/dẫn/thư-mục`
+`./bin/serve.sh --host 127.0.0.1 --port 8780 --server-files /đường/dẫn/thư-mục`
 (lặp lại cờ cho nhiều thư mục; cờ ghi đè `OCR_ENGINE_SERVER_FILE_ROOTS`). Web chỉ duyệt
 và đọc được file trong các thư mục này: đường dẫn được resolve, symlink trỏ ra ngoài và `..`
 bị từ chối (403), file/thư mục ẩn không hiện, chỉ liệt kê định dạng engine hỗ trợ. API không
@@ -110,7 +110,7 @@ Không bật Uvicorn access log chứa tên tài liệu/query.
 Không có xác thực hoặc tenant/user ACL. Dùng internal firewall và
 HTTPS khi đi qua mạng; mặc định API bindloopback. Với reverseproxy, preserve Host
 (allowlist chứa hostname public/internal), proxy không rewrite URL prefix, proxy
-upstream dùng http://127.0.0.1:8765. API không tin X-Forwarded-*; đặt
+upstream dùng http://127.0.0.1:8780. API không tin X-Forwarded-*; đặt
 `OCR_ENGINE_PUBLIC_ORIGIN=https://ocr.internal.example` (không dấu / cuối) và
 giữ nguyên Origin để web HTTPS gọi API đúng. Origin khác bị từ chối;
 không xóa/rewrite Origin tại proxy. Có thể dùng SSH tunnel localhost cho web test.

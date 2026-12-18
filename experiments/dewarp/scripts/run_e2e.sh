@@ -5,7 +5,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VARIANT=$1; LIST=$2; EXTRA=${3:-}
-B=${B:-http://127.0.0.1:8765}
+B=${B:-http://127.0.0.1:8780}
 DATA=${DATA:-/home/minhdn/ai/ocr-rag-2-chat/var/engine-data}
 IN=${IN:-$ROOT/data/raw}
 OUT=$ROOT/runs/$VARIANT; mkdir -p "$OUT"; TIMING=$OUT/timing.tsv

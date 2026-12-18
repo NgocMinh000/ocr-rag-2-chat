@@ -38,13 +38,13 @@ nhiều máy.
 Trình duyệt (SSH tunnel)
    │  chỉ nói chuyện với một origin
    ▼
-Service 3: chat (:8772) ──── /api/documents* (proxy) ────► mini_backend (:8770)
+Service 3: chat (:8783) ──── /api/documents* (proxy) ────► mini_backend (:8781)
    │  UI chat + upload, phiên, lịch sử (SQLite)              │  file: var/files/  (thay MinIO)
    │                                                         │  registry tài liệu + outbox sự kiện (SQLite)
    │ POST /v1/answer (stream SSE)                            │  gửi job: POST /v1/ocr/jobs/from-server
    ▼                                                         │  trạng thái: poll GET /v1/ocr/jobs/{id}   (thay Kafka)
-Service 2: qa (:8771, không trạng thái)                      ▼
-   │  phân tích câu hỏi → hybrid search → rerank         Service 1: ocr (:8765, có sẵn)
+Service 2: qa (:8782, không trạng thái)                      ▼
+   │  phân tích câu hỏi → hybrid search → rerank         Service 1: ocr (:8780, có sẵn)
    │  → ngưỡng dẫn chứng → prompt → LLM → kiểm trích dẫn     API + GPU worker: OCR → chunk → BGE-M3 → Qdrant
    │                                                         │
    ├── đọc ──────────────────► Qdrant (:6333) ◄── ghi ───────┘
@@ -52,16 +52,20 @@ Service 2: qa (:8771, không trạng thái)                      ▼
 ```
 
 Mọi service chỉ nghe `127.0.0.1`. Người dùng vào bằng SSH tunnel tới cổng của chat
-(`ssh -N -L 8772:127.0.0.1:8772 USER@MÁY`). Không có xác thực giữa các service ở giai đoạn này.
+(`ssh -N -L 8783:127.0.0.1:8783 USER@MÁY`). Không có xác thực giữa các service ở giai đoạn này.
+
+Cổng chọn ngoài các cổng đang có tiến trình nghe trên máy (18/12/2026: 22, 53, 6333 (Qdrant của repo), 8000, 8090,
+8123, 8765, 9000 và vài cổng tạm trên 30000). Service 1 trước đây mặc định 8765, nay là 8780 vì 8765 đang bị một
+`python3 -m http.server` khác chiếm. Giá trị chuẩn nằm ở `service_contracts.DEFAULT_PORTS`.
 
 ### Thành phần và dữ liệu sở hữu
 
 | Thành phần | Mã nguồn | Cổng | Sở hữu | Không làm |
 |---|---|---|---|---|
-| Service 1: ocr | `src/mineru_vietocr_engine`, `src/ocr_chunking`, `src/ocr_index` | 8765 | job OCR, kết quả, point trong Qdrant | không biết người dùng, phiên chat |
-| Service 2: qa | `src/qa_service` (mới) | 8771 | không có dữ liệu riêng | không ghi Qdrant, không lưu lịch sử |
-| Service 3: chat | `src/chat_service` (mới) | 8772 | phiên chat, tin nhắn, bộ nhớ hội thoại | không gọi Service 1 trực tiếp |
-| mini_backend | `src/mini_backend` (mới) | 8770 | file gốc, `document_id`, trạng thái tài liệu, outbox | không OCR, không embed |
+| Service 1: ocr | `src/mineru_vietocr_engine`, `src/ocr_chunking`, `src/ocr_index` | 8780 | job OCR, kết quả, point trong Qdrant | không biết người dùng, phiên chat |
+| Service 2: qa | `src/qa_service` (mới) | 8782 | không có dữ liệu riêng | không ghi Qdrant, không lưu lịch sử |
+| Service 3: chat | `src/chat_service` (mới) | 8783 | phiên chat, tin nhắn, bộ nhớ hội thoại | không gọi Service 1 trực tiếp |
+| mini_backend | `src/mini_backend` (mới) | 8781 | file gốc, `document_id`, trạng thái tài liệu, outbox | không OCR, không embed |
 | Hợp đồng dùng chung | `src/service_contracts` (mới) | | model Pydantic của request/response/sự kiện | không có logic |
 | Qdrant | `bin/qdrant.sh` | 6333 | collection `ocr_chunks` | |
 | LLM | `/data/llm` (ngoài repo) | 8090 | | repo **không sửa** server này |
@@ -156,7 +160,7 @@ Tin nhắn cũ trích dẫn tài liệu đã xóa vẫn hiện văn bản trích
 Tất cả JSON UTF-8. Lỗi theo dạng FastAPI `{"detail": "..."}`. Mỗi request mang `X-Request-ID` (chat sinh nếu
 thiếu, chuyển tiếp qua BE/qa/Service 1, ghi vào log của mọi service).
 
-### 5.1 mini_backend (:8770)
+### 5.1 mini_backend (:8781)
 
 | Method | Đường dẫn | Mô tả |
 |---|---|---|
@@ -179,7 +183,7 @@ Tài liệu:
 Đuôi hỗ trợ: lấy đúng tập Service 1 nhận (`SUPPORTED_SUFFIXES` trong `mineru_vietocr_engine/cli.py`, module
 không import torch) thay vì chép lại danh sách.
 
-### 5.2 Service 2: qa (:8771)
+### 5.2 Service 2: qa (:8782)
 
 `POST /v1/answer`, `Accept: text/event-stream` (SSE) hoặc `application/json` (chờ hết, dùng cho test/eval):
 
@@ -232,7 +236,7 @@ Kết quả cuối (cũng là body khi gọi JSON):
 `GET /health/live`, `/health/ready` (ready khi Qdrant trả lời và embedder đã nạp; LLM không sẵn sàng chỉ báo
 trong `details`, vì `/v1/retrieve` vẫn chạy được).
 
-### 5.3 Service 3: chat (:8772)
+### 5.3 Service 3: chat (:8783)
 
 | Method | Đường dẫn | Mô tả |
 |---|---|---|
@@ -313,7 +317,8 @@ sau `QA_VERIFY=llm` mà không đổi hợp đồng.
 ```text
 src/
 ├── mineru/, mineru_vietocr_engine/, ocr_chunking/, ocr_index/, web_demo/   Service 1 (giữ nguyên; web_demo là công cụ kiểm tra OCR)
-├── service_contracts/   models.py (Pydantic: Document, Source, Citation, AnswerRequest/Result, Event), version
+├── service_contracts/   models.py (Pydantic: Document, Source, Citation, AnswerRequest/Result, Event), version, cổng
+├── service_common/      request id, log, đọc biến môi trường, health, chạy uvicorn (dùng chung cho 3 service mới)
 ├── mini_backend/        app.py, settings.py, db.py, storage.py, ocr_client.py, poller.py, events.py
 ├── qa_service/          app.py, settings.py, retrieval.py, rerank.py, analyze.py, prompts.py, llm.py, citations.py, pipeline.py
 └── chat_service/        app.py, settings.py, db.py, history.py, qa_client.py, backend_proxy.py, static/{index.html,app.js,style.css}
@@ -324,8 +329,9 @@ tests/  test_contracts.py, test_backend.py, test_qa_*.py, test_chat.py, test_e2e
 ```
 
 Một `.venv` dùng chung (qa cần torch/transformers cho embed và rerank, đã có sẵn). mini_backend và chat **không
-được import torch** (kiểm bằng test như API của Service 1). Thêm `httpx` (client HTTP async) vào dependency, ghim
-trong `config/constraints.txt`.
+được import torch** (kiểm bằng test như API của Service 1). `httpx` (client HTTP async) là dependency, đã ghim
+0.28.1 trong `config/constraints.txt`. Các service mới chạy bằng `python -m <package>.serve` (bin/*.sh) nên thêm
+package mới không cần cài lại `.venv` (src/ đã nằm trong đường dẫn import qua bản cài editable).
 
 ## 8. Kế hoạch triển khai
 
@@ -337,7 +343,7 @@ rủi ro nhất (chất lượng, độ trễ).
 |---|---|---|---|
 | 0 | Commit embedding/Qdrant | | xong (`457f907`) |
 | 1 | Tài liệu này | 0 | xong |
-| 2 | Nền chung: contracts, bố cục, script, cổng | 1 | nhỏ |
+| 2 | Nền chung: contracts, bố cục, script, cổng | 1 | xong |
 | 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | nhỏ |
 | 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | vừa |
 | 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | lớn |
@@ -346,24 +352,30 @@ rủi ro nhất (chất lượng, độ trễ).
 | 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | vừa |
 | 9 | Vận hành: systemd, log, tài liệu | 8 | nhỏ |
 
-### Bước 2: nền chung
+### Bước 2: nền chung (xong 18/12/2026)
 
-Việc:
-1. Giải phóng cổng 8765 (đang có `python3 -m http.server 8765` không thuộc repo; hỏi người chạy trước khi tắt),
-   hoặc đổi cổng Service 1 trong cấu hình.
-2. Tạo `src/service_contracts/models.py`: `Document`, `DocumentStatus`, `Source`, `Citation`, `AnswerRequest`,
-   `AnswerResult`, `AnswerStatus`, `StreamEvent`, `DocumentEvent`; hằng `CONTRACT_VERSION = 1`, `EMBED_MODEL`
-   (import từ `ocr_index` để không lệch).
-3. `pyproject.toml`: thêm `service_contracts*`, `mini_backend*`, `qa_service*`, `chat_service*` vào
-   `packages.find`, package-data cho `chat_service/static`; entrypoint `ocr-backend-serve`, `ocr-qa-serve`,
-   `ocr-chat-serve`; dependency `httpx` (ghim trong constraints).
-4. `bin/backend.sh`, `bin/qa.sh`, `bin/chat.sh` theo mẫu `bin/serve.sh` (đặt biến bundle/data, mặc định
-   `--host 127.0.0.1` và cổng ở mục 2); `bin/up.sh` chạy Qdrant + 4 service trong một phiên tmux hoặc nền, log vào
-   `var/logs/`.
-5. `config/{backend,qa,chat}.env.example` với mọi biến ở mục 5–6.
+Đã làm:
+1. Cổng: Service 1 mặc định 8780 (trước là 8765, đang bị một `python3 -m http.server` khác chiếm); backend 8781,
+   qa 8782, chat 8783. Đã sửa `serve.py`, unit systemd, tài liệu, công cụ trong `tools/`, `examples/`, `experiments/`.
+2. `src/service_contracts/`: `Document`, `DocumentStatus`, `DocumentEvent`, `Source`, `Citation`, `ChatMessage`,
+   `AnswerRequest`/`AnswerOptions`, `AnswerResult`/`AnswerStatus`, `RetrieveRequest`/`RetrieveResult`, sự kiện SSE
+   (`StageEvent`, `SourcesEvent`, `ErrorEvent`); `CONTRACT_VERSION = 1`, `EMBED_MODEL` (test so với
+   `ocr_index.EMBED_MODEL`, không import để mini_backend/chat khỏi kéo theo qdrant-client), `DEFAULT_PORTS`.
+3. `src/service_common/`: middleware ASGI `X-Request-ID` (giữ id suốt request, kể cả response stream SSE;
+   `forward_headers()` cho lời gọi sang service khác), log một dòng có tên service + request id, đọc biến môi
+   trường có kiểm tra, `/health/live` + `/health/ready` theo danh sách check bắt buộc, chạy uvicorn một worker.
+4. Khung `mini_backend`, `qa_service`, `chat_service`: `settings.py` (mọi biến ở mục 5–6), `app.py` (health),
+   `serve.py`. Ready: backend cần thư mục ghi được + Service 1 sống; qa cần Qdrant (LLM chỉ báo, vì
+   `/v1/retrieve` không cần LLM); chat cần thư mục ghi được + backend + qa sống.
+5. `bin/backend.sh`, `bin/qa.sh`, `bin/chat.sh` (đọc `config/<tên>.env` nếu có); `bin/up.sh start|stop|status`
+   chạy nền Qdrant → ocr (kèm `--server-files var/files`) → qa → backend → chat, log `var/logs/`, pid `var/run/`;
+   bỏ qua thành phần đã trả lời health, `stop` chỉ dừng tiến trình do nó chạy.
+6. `config/{backend,qa,chat}.env.example`; `.gitignore` bỏ qua `config/*.env`.
+7. `pyproject.toml`: thêm các package mới và dependency `httpx`.
 
-Xong khi: `pip install -e .` cài được; ba entrypoint chạy và trả `/health/live`; `tests/test_contracts.py` kiểm
-tra serialize/deserialize các model và ví dụ JSON trong tài liệu này parse được.
+Test: `tests/test_contracts.py` (ví dụ JSON của mục 5 parse được, giới hạn đầu vào, trạng thái và cổng có trong
+tài liệu này), `tests/test_services_skeleton.py` (health, request id được giữ và chuyển tiếp, cấu hình từ môi
+trường, backend/chat/qa khung không import torch).
 
 ### Bước 3: thay đổi ở Service 1
 
