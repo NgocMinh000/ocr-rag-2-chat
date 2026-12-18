@@ -1,5 +1,14 @@
 # Changelog
 
+## Service qa: trả lời bằng LLM (bước 5) — 2026-12-18
+
+- `POST /v1/answer` (JSON hoặc SSE `stage` → `sources` → `answer` → `done` | `error`): xã giao không gọi LLM; viết
+  lại câu hỏi nối tiếp khi có lịch sử (`QA_ANALYZE`); ngưỡng dẫn chứng trước LLM; prompt có nguồn đánh số và header
+  trang, cắt theo tokenizer Qwen; hậu kiểm trích dẫn `[n]` bằng code; hàng đợi LLM (`QA_MAX_WAITING`, quá thì 503).
+- Chạy thật với Qwen3.5-4B trên 10 câu: 9/9 đúng có trích dẫn, câu ngoài phạm vi bị từ chối; tổng thời gian trung vị
+  3.6 s, không đổi rõ khi Service 1 đang OCR ([docs/EVALUATION.md](docs/EVALUATION.md#trả-lời-bằng-llm-service-qa)).
+- `bin/serve.sh`, `bin/engine.sh` chạy `python -m …`, không phụ thuộc shebang của console script trong `.venv`.
+
 ## Service qa: truy hồi + rerank (bước 4) — 2026-12-18
 
 - `POST /v1/retrieve` của qa: BGE-M3 trên CPU → Qdrant hybrid (30 ứng viên) → `bge-reranker-v2-m3` fp16 trên GPU

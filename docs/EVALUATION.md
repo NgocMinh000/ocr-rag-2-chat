@@ -146,3 +146,33 @@ Chọn **0.05**: tách hết hai nhóm trên bộ này. Khoảng cách hẹp (0.
 tài liệu, nên ngưỡng cần xem lại với câu hỏi thật ở bước 8; khi lệch, nên nghiêng về phía trả lời (LLM vẫn được
 dặn nói "không đủ thông tin"). `QA_MIN_RERANK=0.02`: nguồn phụ dưới mức này không vào prompt (ví dụ câu về
 anthocyanin: nguồn 1 được 0.991, các nguồn sau ≤ 0.029).
+
+## Trả lời bằng LLM (service qa)
+
+18/12/2026, `POST /v1/answer` với `options.debug=true`; Qwen3.5-4B fp16 (server `:8090`, transformers, không
+stream), collection `eval_chunks`, rerank `section`, ngưỡng 0.05. 10 câu: 7 câu có đáp án lấy từ bộ đánh giá
+(q01, q03, h01, h03 và ba câu về ngũ hành, Lê Hữu Trác, phổ EDX), 1 câu ngoài phạm vi (o15, tỷ giá Euro), 2 câu nối
+tiếp có lịch sử (đại từ "ông ấy", "tương khắc thì sao?"). Script đo không nằm trong repo; lặp lại bằng cách gửi
+các câu trên tới qa.
+
+| | GPU rảnh | Service 1 đang OCR PDF 11 trang (`parse_method=ocr`, GPU 86–96%) |
+|---|---:|---:|
+| Trả lời đúng, có trích dẫn hợp lệ | 9/9 | 9/9 |
+| Câu ngoài phạm vi bị từ chối (trước LLM) | 1/1, 0.3 s | 1/1, 0.3 s |
+| Viết lại câu hỏi (2 câu), trung vị | 1.15 s | 0.95 s |
+| Truy hồi (embed CPU + Qdrant), trung vị / lớn nhất | 191 / 326 ms | 214 / 593 ms |
+| Rerank 30 ứng viên, trung vị / lớn nhất | 112 / 132 ms | 153 / 203 ms |
+| LLM trả lời, trung vị / lớn nhất | 2.57 / 4.81 s | 2.45 / 4.81 s |
+| Tổng, trung vị / lớn nhất | 3.56 / 5.08 s | 3.34 / 5.12 s |
+
+- Prompt 650–2.630 token (ngân sách nguồn 2.500), câu trả lời 26–65 token; thời gian LLM tăng theo số token ra
+  (~60 ms/token) nhiều hơn theo độ dài prompt. Không câu nào chạm `max_tokens`.
+- Không câu nào thiếu trích dẫn hay trích số nguồn không tồn tại; số `[n]` trỏ đúng trang chứa đáp án (kể cả h01:
+  bảng cân đối kế toán, trích nguồn [2] có header công ty).
+- Câu nối tiếp: "Còn ông ấy được dẫn vào phủ chúa để làm gì?" → "Lê Hữu Trác được dẫn vào phủ chúa để làm gì?";
+  "Vậy tương khắc thì sao?" → "Ngũ hành tương khắc thế nào?"; cả hai trả lời đúng.
+- OCR chạy song song chỉ làm rerank chậm thêm ~40 ms; LLM không chậm đi rõ (V100 còn dư; LLM bị giới hạn bởi sinh
+  từng token). Hàng đợi `queue` = 0 trong cả hai lượt vì không có người dùng khác của `:8090` lúc đo.
+- Lỗi thấy được: câu "ngũ hành tương sinh" bỏ vế cuối "Thổ sinh Kim" dù nguồn (một bảng) có đủ. Chữ sai trong câu
+  về quê Lê Hữu Trác là lỗi OCR có sẵn trong nguồn, LLM chép đúng nguồn.
+

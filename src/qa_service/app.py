@@ -1,19 +1,24 @@
 """qa (Service 2): phân tích câu hỏi, truy hồi + rerank trên Qdrant, gọi LLM, kiểm tra trích dẫn.
 
-Đã có: /v1/retrieve (bước 4). /v1/answer ở bước 5 (docs/SERVICES.md mục 5.2, 6).
+/v1/retrieve (bước 4), /v1/answer (bước 5); hợp đồng ở docs/SERVICES.md mục 5.2, thiết kế ở mục 6.
 qa không có dữ liệu riêng và không ghi Qdrant.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from service_common import install_health, install_request_id, probe, setup_logging
-from service_contracts import RetrieveRequest, RetrieveResult
+from service_contracts import AnswerRequest, AnswerResult, ErrorCode, ErrorEvent, RetrieveRequest, RetrieveResult
 
+from .llm import LLMClient, LLMGate
+from .pipeline import AnswerPipeline, QAFailure
+from .prompts import TokenCounter
 from .retrieval import Retriever
 from .settings import Settings
 
@@ -41,6 +46,8 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
     state = {"retriever": retriever, "error": None}
     load_lock = asyncio.Lock()
     work_slot = asyncio.Semaphore(1)  # một truy vấn một lúc: embed CPU và rerank GPU không tranh nhau
+    gate = LLMGate(settings.max_waiting)
+    count = TokenCounter(settings.llm_tokenizer)
 
     async def get_retriever() -> Retriever:
         if state["retriever"] is None:
@@ -59,6 +66,10 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
     async def lifespan(app: FastAPI):
         client = http or httpx.AsyncClient()
         app.state.http = client
+        app.state.pipeline = AnswerPipeline(settings, get_retriever=get_retriever, retrieve_slot=work_slot,
+                                            llm=LLMClient(client, settings.llm_url, settings.llm_model,
+                                                          timeout=settings.llm_timeout),
+                                            gate=gate, count=count, logger=logger)
         preload = asyncio.create_task(get_retriever())
         preload.add_done_callback(lambda t: t.cancelled() or t.exception())  # lỗi đã ghi vào state
         try:
@@ -76,7 +87,8 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
         # LLM không bắt buộc cho ready: /v1/retrieve vẫn chạy khi LLM tắt.
         result = {"qdrant": await probe(app.state.http, f"{settings.qdrant_url}/readyz"),
                   "models": {"ok": state["retriever"] is not None, "error": state["error"]},
-                  "llm": await probe(app.state.http, f"{settings.llm_url}/models")}
+                  "llm": {**await probe(app.state.http, f"{settings.llm_url}/models"), "model": settings.llm_model,
+                          "waiting": gate.waiting, "tokenizer": count.kind}}
         if state["retriever"] is not None and result["qdrant"]["ok"]:
             try:
                 result["collection"] = await asyncio.to_thread(state["retriever"].check_collection)
@@ -103,5 +115,30 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
         took = sum(found.timing_ms.values())
         return RetrieveResult(query=body.query, results=found.sources, took_ms=round(took, 1),
                               timing_ms=found.timing_ms, top_rerank=found.top_rerank)
+
+    @app.post("/v1/answer", response_model=AnswerResult,
+              responses={200: {"content": {"text/event-stream": {}}, "description": "JSON, hoặc SSE khi Accept: text/event-stream"}})
+    async def answer(body: AnswerRequest, request: Request):
+        """Trả lời câu hỏi bằng LLM trên các nguồn truy hồi được, kèm trích dẫn. Accept: text/event-stream → SSE
+        (stage, sources, answer, done | error); mặc định JSON một lần."""
+        pipeline: AnswerPipeline = app.state.pipeline
+        if "text/event-stream" in request.headers.get("accept", ""):
+            async def stream():
+                try:
+                    async for name, data in pipeline.events(body):
+                        yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                except Exception:  # luồng đã gửi 200: báo lỗi bằng sự kiện, không để chat chờ một câu trả lời dở
+                    logger.exception("answer stream failed")
+                    error = ErrorEvent(code=ErrorCode.internal, message="Lỗi nội bộ khi trả lời")
+                    yield f"event: error\ndata: {error.model_dump_json()}\n\n"
+            return StreamingResponse(stream(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        try:
+            return await pipeline.run(body)
+        except QAFailure as exc:
+            status = {ErrorCode.busy: 503, ErrorCode.llm_timeout: 504, ErrorCode.llm_unavailable: 502,
+                      ErrorCode.search_unavailable: 503}.get(exc.code, 500)
+            headers = {"Retry-After": "30"} if exc.code is ErrorCode.busy else None
+            return JSONResponse({"detail": exc.message, "code": exc.code.value}, status_code=status, headers=headers)
 
     return app

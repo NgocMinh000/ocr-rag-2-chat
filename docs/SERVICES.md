@@ -200,11 +200,11 @@ Sự kiện SSE (`event:` / `data:` JSON):
 
 | Sự kiện | Dữ liệu |
 |---|---|
-| `stage` | `{"stage": "queued" \| "analyzing" \| "retrieving" \| "generating", "position": 1}` (`position` khi xếp hàng chờ LLM) |
+| `stage` | `{"stage": "queued" \| "analyzing" \| "retrieving" \| "generating", "position": null}` (`position` = số lời gọi LLM đứng trước, chỉ có khi `queued`) |
 | `sources` | `{"query": "<câu đã viết lại>", "sources": [Source…]}` trước khi gọi LLM |
 | `answer` | `{"text": "…[1]…[2]"}` (một lần; khi LLM có stream thì đổi thành nhiều `delta`) |
 | `done` | Kết quả cuối (dưới) |
-| `error` | `{"code": "llm_timeout" \| "llm_unavailable" \| "busy" \| "search_unavailable", "message": "…"}` |
+| `error` | `{"code": "llm_timeout" \| "llm_unavailable" \| "busy" \| "search_unavailable" \| "internal", "message": "…"}`; là sự kiện cuối, không có `done` |
 
 Kết quả cuối (cũng là body khi gọi JSON):
 
@@ -215,9 +215,16 @@ Kết quả cuối (cũng là body khi gọi JSON):
  "citations": [{"n": 1, "document_id": "6f1c…", "filename": "quy-che.pdf", "page": 3, "bbox": [..], "bboxes": [..],
                 "page_width": 1191, "page_height": 1684, "unit_id": "…", "text": "…", "rerank_score": 0.91}],
  "sources": [Source…],
- "timing_ms": {"analyze": 0, "retrieve": 210, "rerank": 120, "llm": 18400, "total": 18800},
- "llm_usage": {"prompt_tokens": 2600, "completion_tokens": 120}}
+ "timing_ms": {"retrieve": 210, "rerank": 120, "queue": 0, "llm": 2600, "total": 3100},
+ "llm_usage": {"prompt_tokens": 2450, "completion_tokens": 31, "total_tokens": 2481},
+ "debug": null}
 ```
+
+`timing_ms` chỉ có các bước đã chạy (`analyze` khi viết lại câu hỏi; `queue`, `llm` khi gọi LLM trả lời).
+`options.debug=true` thêm `debug`: `rewrite`, `top_rerank`, `prompt` (messages gửi LLM), `context_tokens`,
+`raw_answer`, `finish_reason`, `invalid_citations`. Gọi JSON mà lỗi thì trả `{"detail", "code"}` với HTTP: `busy` 503
+(`Retry-After: 30`), `llm_timeout` 504, `llm_unavailable` 502, `search_unavailable` 503, `internal` 500. Gọi SSE thì
+luôn 200, lỗi đến bằng sự kiện `error`.
 
 `status`:
 
@@ -272,7 +279,7 @@ question + history
   │
   ├─ 0. chitchat? (luật: câu ngắn khớp mẫu chào/cảm ơn)            → trả ngay, không LLM
   ├─ 1. phân tích (QA_ANALYZE=auto: chỉ khi có history)               → LLM, max_tokens 80, temperature 0
-  │     ra một dòng: câu hỏi độc lập; lỗi/timeout 15 s → dùng câu gốc
+  │     ra một dòng: câu hỏi độc lập, hoặc "HỎI LẠI: …" → clarify; lỗi/timeout 20 s → dùng câu gốc
   ├─ 2. retrieve: BGE-M3 (CPU) → Qdrant hybrid RRF, 30 ứng viên, lọc document_ids
   ├─ 3. rerank: bge-reranker-v2-m3 (GPU fp16) trên 30 ứng viên → giữ tối đa 5 có điểm ≥ QA_MIN_RERANK
   │     gộp chunk liền kề cùng tài liệu (reading_order liên tiếp) thành một nguồn
@@ -296,7 +303,7 @@ question + history
 | `QA_MAX_WAITING` | 3 | quá số người chờ LLM → `busy` (HTTP 503, `Retry-After`) |
 | `QA_RERANK_DEVICE` | `cuda:0` | `cpu` khi GPU không đủ |
 
-Prompt hệ thống (bản đầu, sẽ chỉnh ở bước 5):
+Prompt hệ thống (`qa_service/prompts.py`; bản chạy thật có thêm một ví dụ mẫu gồm hai nguồn và câu trả lời có `[1]`, `[2]`):
 
 ```text
 Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu được cung cấp.
@@ -308,6 +315,8 @@ Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu được cung
 
 Mỗi nguồn trong prompt: `[n] {filename}, trang {page+1}, {page_headers nếu có}, mục {section_path cuối}\n{text}`.
 Header trang không được embed nhưng có trong payload; đưa vào prompt để LLM biết bảng số liệu thuộc công ty/kỳ nào.
+Khi câu hỏi được viết lại, prompt giữ câu gốc và thêm `(Câu hỏi đầy đủ: …)`; lịch sử chỉ đưa 2 lượt gần nhất,
+mỗi tin tối đa 800 ký tự. Nguồn `[n]` trong prompt trùng thứ tự `sources` trả về, nên `[n]` ↔ `sources[n-1]`.
 
 Vì sao không có bước "LLM kiểm tra câu trả lời" như bản vẽ: mỗi lời gọi LLM thêm 10–20 s với server hiện tại.
 Kiểm tra bằng code (trích dẫn tồn tại, có ít nhất một trích dẫn) và ngưỡng rerank đặt trước LLM bao được hai
@@ -348,7 +357,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 2 | Nền chung: contracts, bố cục, script, cổng | 1 | xong |
 | 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | xong |
 | 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | xong |
-| 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | lớn |
+| 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | xong |
 | 6 | mini_backend | 2, 3 | vừa |
 | 7 | chat service + UI | 5, 6 | lớn |
 | 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | vừa |
@@ -433,27 +442,38 @@ không rerank, lọc `document_ids`, kiểm collection (rỗng, đúng, sai mode
 Còn lại cho bước 8: ngưỡng có khoảng cách hẹp và được chọn trên câu hỏi soạn sau khi đọc tài liệu; xem lại bằng câu
 hỏi thật.
 
-### Bước 5: qa phần trả lời
+### Bước 5: qa phần trả lời (xong 18/12/2026)
 
-Việc:
-1. `llm.py`: `LLMClient.chat(messages, max_tokens, temperature, timeout)` bằng httpx tới API kiểu OpenAI; luôn gửi
-   `enable_thinking: false`; trả `text`, `usage`, `finish_reason`. Hàng đợi trong process: `asyncio.Semaphore(1)`
-   + đếm người chờ, quá `QA_MAX_WAITING` → `busy`. Ghi log `in/out token` và thời gian từng lời gọi.
-2. `analyze.py`: luật chitchat; viết lại câu hỏi khi có history (`QA_ANALYZE`); lỗi/timeout thì dùng câu gốc.
-3. `prompts.py`: prompt hệ thống ở mục 6, định dạng nguồn, cắt theo `QA_CONTEXT_TOKENS` (tokenizer Qwen).
-4. `citations.py`: tách `[n]`/`[n][m]`/`[n, m]`, bỏ số không hợp lệ và báo trong `debug`, nhận dạng câu
-   "KHÔNG ĐỦ THÔNG TIN" (không phân biệt hoa thường, có thể kèm dấu câu), quyết định `status`.
-5. `pipeline.py` + `app.py`: `/v1/answer` SSE và JSON theo mục 5.2; client ngắt kết nối thì bỏ chờ nhưng không
-   hủy được lời gọi LLM đang chạy (server `:8090` không hỗ trợ), ghi log.
-6. Đo độ trễ thật trên 10 câu: phân tách `analyze/retrieve/rerank/llm`, khi GPU rảnh và khi Service 1 đang OCR
-   một PDF lớn. Ghi vào `docs/EVALUATION.md`.
+Đã làm:
+1. `qa_service/llm.py`: `LLMClient.chat()` tới API kiểu OpenAI, luôn gửi `enable_thinking: false`, trả `text`,
+   `usage`, `finish_reason`, thời gian; lỗi tách thành `llm_timeout` / `llm_unavailable`. `LLMGate`: một lời gọi
+   một lúc, đếm người chờ, quá `QA_MAX_WAITING` → `busy`; client ngắt khi đang chờ thì trả lại chỗ. Lời gọi đang chạy
+   không hủy được (server `:8090` không hỗ trợ).
+2. `analyze.py`: luật xã giao (chào, cảm ơn, tạm biệt) trả câu cố định; viết lại câu hỏi khi có lịch sử
+   (`QA_ANALYZE=auto`), max 80 token, timeout 20 s; LLM trả `HỎI LẠI: …` → `clarify`; lỗi, rỗng hoặc dài bất thường
+   → dùng câu gốc.
+3. `prompts.py`: prompt hệ thống + ví dụ mẫu một-lần; nhãn nguồn `[n] file, trang, header trang, mục`; cắt theo
+   `QA_CONTEXT_TOKENS` bằng tokenizer Qwen (`QA_LLM_TOKENIZER`, không có thì ước lượng ký tự/3).
+4. `citations.py`: tách `[1]`, `[1][3]`, `[1, 3]`, `[1-3]`; số không tồn tại bị bỏ khỏi câu trả lời và báo ở
+   `debug.invalid_citations`; "KHÔNG ĐỦ THÔNG TIN" hoặc 0 trích dẫn hợp lệ → `insufficient_evidence`.
+5. `pipeline.py` + `app.py`: `/v1/answer` SSE và JSON theo mục 5.2; lỗi bất ngờ giữa luồng SSE thành sự kiện
+   `error: internal`.
+6. Sửa `bin/serve.sh`, `bin/engine.sh` chạy `python -m …` thay cho console script trong `.venv/bin` (shebang trỏ
+   đường dẫn cũ `/home/minhdn/ai/…`, hỏng sau khi chuyển thư mục dự án).
 
-Xong khi: test với LLM giả (httpx `MockTransport`) cho đủ 4 `status`, trích dẫn sai số, LLM timeout, `busy`,
-thứ tự sự kiện SSE; chạy thật trả lời đúng ít nhất các câu mẫu trong `examples/`; có số đo độ trễ.
+Test (`tests/test_qa_answer.py`, LLM giả bằng `MockTransport`): đủ 4 `status`, trích dẫn sai số, từ chối trước và
+sau LLM (không gọi LLM khi dưới ngưỡng hay xã giao), viết lại / hỏi lại / viết lại lỗi, LLM timeout và mất kết nối,
+hàng đợi (`busy`, vị trí, trả chỗ), thứ tự sự kiện SSE và lỗi giữa luồng.
 
-Rủi ro: Qwen3.5-4B fp16 trên V100 có thể bỏ trích dẫn hoặc trích sai số nguồn. Giảm thiểu: ví dụ mẫu một-lần
-(one-shot) trong prompt; nếu vẫn kém, chuyển sang yêu cầu trả JSON `{"answer", "citations": [..]}` và kiểm tra
-cấu trúc. Theo dõi thêm lỗi tràn số fp16 (đầu ra rỗng hoặc lặp ký tự) với ngữ cảnh dài.
+Chạy thật (10 câu, Qwen3.5-4B `:8090`, collection `eval_chunks`;
+[EVALUATION.md](EVALUATION.md#trả-lời-bằng-llm-service-qa)): 9/9 câu có đáp án trả lời đúng, mỗi câu có trích dẫn
+hợp lệ trỏ đúng trang; câu ngoài phạm vi bị từ chối trước LLM (0.3 s); 2 câu nối tiếp được viết lại đúng. Tổng thời
+gian trung vị 3.6 s (LLM 2.6 s, truy hồi + rerank 0.3 s, viết lại câu hỏi +1.1 s); khi Service 1 đang OCR (GPU
+86–96%) gần như không đổi. Chưa thấy LLM bỏ trích dẫn hay trích sai số, nên giữ định dạng văn bản `[n]`, chưa cần
+JSON.
+
+Còn lại cho bước 8: một câu liệt kê thiếu vế cuối (ngũ hành tương sinh, nguồn là bảng) — đánh giá độ đầy đủ trên
+bộ câu lớn hơn; đo khi bot nhắc việc cũng đang dùng `:8090` (hàng đợi `queued`).
 
 ### Bước 6: mini_backend
 

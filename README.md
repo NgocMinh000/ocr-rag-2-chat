@@ -15,7 +15,8 @@ tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─�
 | Chuẩn hóa văn bản và chunk theo token BGE-M3 | Chạy được (CLI, endpoint của web, tab Chunk) |
 | Embedding BGE-M3 (dense + sparse), lưu Qdrant, tìm kiếm hybrid | Chạy được (tự index sau OCR, `POST /v1/search`, ô tìm trên web) |
 | Service qa: truy hồi + rerank (`bge-reranker-v2-m3`), ngưỡng dẫn chứng | Chạy được (`POST /v1/retrieve`, cổng 8782) |
-| Hỏi đáp bằng LLM, chat, backend tạm | Đang làm, xem [docs/SERVICES.md](docs/SERVICES.md) |
+| Service qa: hỏi đáp bằng LLM (Qwen3.5-4B), trích dẫn `[n]`, SSE | Chạy được (`POST /v1/answer`, cổng 8782) |
+| Chat, backend tạm | Đang làm, xem [docs/SERVICES.md](docs/SERVICES.md) |
 
 ## Cấu trúc thư mục
 
@@ -51,6 +52,13 @@ bin/up.sh start                                  # thay hai lệnh trên: chạy
 bin/engine.sh run --input FILE.pdf --output data/runs/demo/FILE --parse-method ocr   # hoặc CLI một file
 .venv/bin/python -m ocr_chunking data/runs/demo/FILE --out data/runs/demo/chunks     # chunk kết quả CLI
 .venv/bin/python -m pytest                       # unit test
+```
+
+Hỏi đáp qua qa (cần LLM kiểu OpenAI ở `QA_LLM_URL`, mặc định `:8090`; mẫu cấu hình `config/qa.env.example`):
+
+```bash
+curl -s 127.0.0.1:8782/v1/answer -H 'Content-Type: application/json' \
+  -d '{"question": "Anthocyanin có lợi gì cho sức khỏe?"}'                  # JSON; thêm -H 'Accept: text/event-stream' để stream
 ```
 
 Web tại `http://127.0.0.1:8780/`. Từ máy khác dùng SSH tunnel:
