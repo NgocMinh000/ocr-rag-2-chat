@@ -1,0 +1,499 @@
+# Kiến trúc 3 service và kế hoạch triển khai
+
+Tài liệu này mô tả cách tách repo thành 3 service theo thiết kế đích (OCR, hỏi đáp, chat) cùng một backend
+nhỏ thay tạm backend của hệ thống lớn, và kế hoạch triển khai từng bước. Trạng thái: **thiết kế, chưa triển
+khai** (18/12/2026). Kiến trúc hiện có của service OCR: [ARCHITECTURE.md](ARCHITECTURE.md); tìm kiếm:
+[RETRIEVAL.md](RETRIEVAL.md).
+
+## 1. Phạm vi giai đoạn demo
+
+Thiết kế đích (bản vẽ tay):
+
+```text
+BE (hệ thống lớn) ──đọc file──► MinIO
+   │  ▲    ▲
+   │  │    └─ trạng thái tài liệu ◄── Kafka ◄──► Service 1: OCR worker + index worker ──ghi vector──► Qdrant
+   │  └─────────────────────────────────────────────────────────────────────────────────────────────────▲
+   ├──HTTP──► Service 2: semantic search + RAG ──đọc────────────────────────────────────────────────────┘
+   └◄──────► Service 3: chatbot (lịch sử chat trên Redis, dữ liệu trên PostgreSQL)
+```
+
+Giai đoạn này **chưa có** Kafka, MinIO, PostgreSQL, Redis và chưa truy cập được BE của hệ thống lớn. Các quyết
+định đã chốt:
+
+| Quyết định | Nội dung |
+|---|---|
+| Đường đi của chat | Service 3 (chat) gọi **thẳng** Service 2 (qa) bằng HTTP, không qua BE, không qua Kafka |
+| Kho tài liệu | **Một kho chung** cho mọi người dùng, không phân quyền theo người dùng; người dùng tự upload file |
+| LLM | Qwen3.5-4B đang chạy sẵn tại `127.0.0.1:8090` (API kiểu OpenAI), dùng để thử nghiệm |
+| Tên Service 2 | `qa` (package `qa_service`) |
+| Thay BE lớn | `mini_backend` trong repo: lưu file trong thư mục dự án, registry tài liệu |
+
+Ngoài phạm vi: đăng nhập, phân quyền, nhiều tenant, model dịch (BGE-M3 và Qwen đều đa ngôn ngữ), triển khai
+nhiều máy.
+
+## 2. Kiến trúc giai đoạn demo
+
+```text
+Trình duyệt (SSH tunnel)
+   │  chỉ nói chuyện với một origin
+   ▼
+Service 3: chat (:8772) ──── /api/documents* (proxy) ────► mini_backend (:8770)
+   │  UI chat + upload, phiên, lịch sử (SQLite)              │  file: var/files/  (thay MinIO)
+   │                                                         │  registry tài liệu + outbox sự kiện (SQLite)
+   │ POST /v1/answer (stream SSE)                            │  gửi job: POST /v1/ocr/jobs/from-server
+   ▼                                                         │  trạng thái: poll GET /v1/ocr/jobs/{id}   (thay Kafka)
+Service 2: qa (:8771, không trạng thái)                      ▼
+   │  phân tích câu hỏi → hybrid search → rerank         Service 1: ocr (:8765, có sẵn)
+   │  → ngưỡng dẫn chứng → prompt → LLM → kiểm trích dẫn     API + GPU worker: OCR → chunk → BGE-M3 → Qdrant
+   │                                                         │
+   ├── đọc ──────────────────► Qdrant (:6333) ◄── ghi ───────┘
+   └── /v1/chat/completions ─► LLM Qwen3.5-4B (:8090, của user `llm`, dùng chung với bot nhắc việc)
+```
+
+Mọi service chỉ nghe `127.0.0.1`. Người dùng vào bằng SSH tunnel tới cổng của chat
+(`ssh -N -L 8772:127.0.0.1:8772 USER@MÁY`). Không có xác thực giữa các service ở giai đoạn này.
+
+### Thành phần và dữ liệu sở hữu
+
+| Thành phần | Mã nguồn | Cổng | Sở hữu | Không làm |
+|---|---|---|---|---|
+| Service 1: ocr | `src/mineru_vietocr_engine`, `src/ocr_chunking`, `src/ocr_index` | 8765 | job OCR, kết quả, point trong Qdrant | không biết người dùng, phiên chat |
+| Service 2: qa | `src/qa_service` (mới) | 8771 | không có dữ liệu riêng | không ghi Qdrant, không lưu lịch sử |
+| Service 3: chat | `src/chat_service` (mới) | 8772 | phiên chat, tin nhắn, bộ nhớ hội thoại | không gọi Service 1 trực tiếp |
+| mini_backend | `src/mini_backend` (mới) | 8770 | file gốc, `document_id`, trạng thái tài liệu, outbox | không OCR, không embed |
+| Hợp đồng dùng chung | `src/service_contracts` (mới) | | model Pydantic của request/response/sự kiện | không có logic |
+| Qdrant | `bin/qdrant.sh` | 6333 | collection `ocr_chunks` | |
+| LLM | `/data/llm` (ngoài repo) | 8090 | | repo **không sửa** server này |
+
+`document_id` chỉ do mini_backend sinh (UUID). Service 1 nhận nó khi tạo job và ghi vào payload Qdrant;
+qa và chat chỉ đọc.
+
+### Thay thế tạm và đường nâng cấp
+
+Mỗi chỗ thay tạm được viết sau một interface nhỏ ("cổng") để sau này đổi cài đặt mà không sửa logic.
+
+| Đích | Giai đoạn demo | Cổng trong mã | Khi nâng cấp |
+|---|---|---|---|
+| MinIO | thư mục `var/files/` | `mini_backend.storage.FileStorage` (`put/open/delete/path`) | `MinioStorage`; Service 1 cần nhận object key thay vì đường dẫn |
+| Kafka (gửi tài liệu) | HTTP `from-server` | `mini_backend.ocr_client.OcrClient.submit()` | publish `document.submitted`; Service 1 thêm consumer |
+| Kafka (trạng thái) | poll mỗi 2 s + bảng `outbox` | `mini_backend.events` | Service 1 publish; mini_backend consume |
+| PostgreSQL | SQLite (`var/backend/backend.sqlite3`) | SQL thuần, không dùng tính năng riêng của SQLite ngoài WAL | đổi driver |
+| Redis (lịch sử chat) | SQLite (`var/chat/chat.sqlite3`) | `chat_service.history` | `RedisHistory` |
+| BE lớn | mini_backend | hợp đồng `/api/documents*` ở mục 5.1 | chat trỏ sang BE thật nếu BE giữ cùng hợp đồng |
+| LLM | `:8090` | `qa_service.llm.LLMClient` (API kiểu OpenAI) | đổi URL/model qua biến môi trường |
+
+## 3. Ràng buộc tài nguyên
+
+Một máy: Tesla V100-SXM2 32 GB (compute 7.0: không BF16, không FlashAttention 2), 12 CPU, 62 GB RAM.
+
+| Trên GPU | VRAM | Ghi chú |
+|---|---:|---|
+| LLM Qwen3.5-4B (`:8090`) | 9.1 GB | fp16, SDPA, khóa toàn cục: **một request một lúc**, không stream, tối đa 1024 token ra |
+| App khác của `sysadmin` (`:8000`) | 2.0 GB | không thuộc repo |
+| Service 1 GPU worker (OCR + BGE-M3) | ~2.9 GB | |
+| Reranker `bge-reranker-v2-m3` (qa, dự kiến) | ~1.2–2 GB | fp16 |
+| **Tổng dự kiến** | **~16 GB / 32 GB** | Bộ nhớ đủ; điểm nghẽn là **sức tính** dùng chung |
+
+Đo ngày 18/12/2026: một request 1.429 token vào, 148 token ra tới `:8090` mất **11 s**. Ước tính thô một câu
+trả lời RAG (~3.000 token ngữ cảnh, ~250 token ra) là **20 s trở lên**, và lâu hơn khi OCR đang chạy hoặc bot
+nhắc việc đang gọi. Thiết kế qa (mục 6) xoay quanh ràng buộc này: mỗi câu hỏi gọi LLM ít lần nhất có thể và
+người dùng thấy nguồn trước khi có câu trả lời.
+
+RAM: BGE-M3 trên CPU cần ~2.2 GB mỗi process nạp nó. Khi qa đã có endpoint tìm kiếm riêng, tắt phần tìm kiếm
+trong API Service 1 (bước 3) để không nạp hai bản.
+
+## 4. Các luồng chính
+
+### 4.1 Upload tài liệu
+
+```text
+1. Trình duyệt ──multipart──► chat POST /api/documents ──proxy──► mini_backend POST /api/documents
+2. mini_backend: kiểm tra đuôi/kích thước → stream vào var/files/tmp → sha256
+   ├─ sha256 đã có và chưa xóa → trả tài liệu cũ (HTTP 200, "duplicate": true)
+   └─ mới: đổi tên atomic thành var/files/{document_id}{suffix}; ghi documents(status=uploaded); outbox document.submitted
+3. mini_backend → Service 1 POST /v1/ocr/jobs/from-server?path=…&document_id=…&index=true
+                  Idempotency-Key: doc-{document_id}   → lưu job_id, status=processing
+4. Poller (mỗi 2 s, các tài liệu chưa kết thúc) → GET /v1/ocr/jobs/{job_id} → ánh xạ trạng thái (bảng dưới)
+5. Trình duyệt poll chat GET /api/documents (hoặc /api/documents/{id}) để hiện tiến độ
+```
+
+| Service 1: `status` / `index_state` | Tài liệu (`documents.status`) |
+|---|---|
+| (chưa gửi được: Service 1 chưa ready, hàng đợi đầy) | `uploaded` (poller gửi lại, tối đa 5 lần, giãn cách tăng dần) |
+| `queued`, `processing`, `storing` | `processing` |
+| `completed` + `pending` / `indexing` | `indexing` |
+| `completed` + `indexed` | `ready` (lưu `points` từ `index_info`) |
+| `failed`, `canceled`, hoặc `completed` + `failed`/`skipped` | `failed` (lưu `error`) |
+
+Service 1 đọc file qua `from-server` nên `OCR_ENGINE_SERVER_FILE_ROOTS` phải chứa `var/files` (tuyệt đối). Đây
+cũng là mô hình gần với "Service 1 đọc file ở MinIO" nhất: chỉ gửi vị trí file, không gửi bytes.
+
+### 4.2 Hỏi đáp
+
+```text
+1. Trình duyệt ──► chat POST /api/conversations/{id}/messages {content, document_ids?}
+2. chat: lưu tin nhắn user; lấy 6 lượt gần nhất (cắt ~1.500 token) → POST qa /v1/answer (SSE)
+3. qa phát sự kiện: stage(analyzing) → stage(retrieving) → sources → stage(generating) → answer → done
+4. chat chuyển tiếp từng sự kiện cho trình duyệt (SSE); khi done thì lưu tin nhắn assistant + citations + status
+5. Người dùng bấm [n] → chat GET /api/documents/{id}/pages/{page+1} (proxy → BE → Service 1) → tô bbox trên ảnh trang
+```
+
+### 4.3 Xóa tài liệu
+
+```text
+chat DELETE /api/documents/{id} → mini_backend:
+  - status ∈ {processing, indexing} → 409 (demo: không xóa khi đang xử lý, tránh index ghi lại sau khi xóa)
+  - gọi Service 1 DELETE /v1/documents/{document_id} (mới, bước 3) → xóa point trong Qdrant
+  - xóa file trong var/files, documents.status=deleted (giữ dòng để tra lịch sử, sha256 được upload lại)
+```
+
+Tin nhắn cũ trích dẫn tài liệu đã xóa vẫn hiện văn bản trích dẫn (lưu trong tin nhắn), nhưng không mở được
+ảnh trang.
+
+## 5. Hợp đồng API
+
+Tất cả JSON UTF-8. Lỗi theo dạng FastAPI `{"detail": "..."}`. Mỗi request mang `X-Request-ID` (chat sinh nếu
+thiếu, chuyển tiếp qua BE/qa/Service 1, ghi vào log của mọi service).
+
+### 5.1 mini_backend (:8770)
+
+| Method | Đường dẫn | Mô tả |
+|---|---|---|
+| `POST` | `/api/documents` | multipart `file`. 201 tài liệu mới; 200 nếu trùng sha256. 413 quá `BACKEND_MAX_BYTES` (mặc định 250 MiB, bằng Service 1); 415 đuôi không hỗ trợ |
+| `GET` | `/api/documents?status=&limit=&offset=` | Danh sách, mới nhất trước |
+| `GET` | `/api/documents/{id}` | Một tài liệu |
+| `DELETE` | `/api/documents/{id}` | Xem 4.3 |
+| `GET` | `/api/documents/{id}/file` | File gốc |
+| `GET` | `/api/documents/{id}/pages/{n}` | Ảnh PNG trang `n` (đếm từ 1); proxy `GET /api/jobs/{job_id}/pages/{n}` của Service 1 |
+| `GET` | `/health/live`, `/health/ready` | ready khi DB mở được và Service 1 trả lời `/health/live` |
+
+Tài liệu:
+
+```json
+{"document_id": "6f1c…", "filename": "quy-che.pdf", "suffix": ".pdf", "size": 1234567, "sha256": "…",
+ "status": "ready", "job_id": "…", "pages": 11, "points": 58, "error": null,
+ "created_at": "2026-12-18T08:00:00Z", "updated_at": "…", "duplicate": false}
+```
+
+Đuôi hỗ trợ: lấy đúng tập Service 1 nhận (`SUPPORTED_SUFFIXES` trong `mineru_vietocr_engine/cli.py`, module
+không import torch) thay vì chép lại danh sách.
+
+### 5.2 Service 2: qa (:8771)
+
+`POST /v1/answer`, `Accept: text/event-stream` (SSE) hoặc `application/json` (chờ hết, dùng cho test/eval):
+
+```json
+{"question": "Sinh viên cần bao nhiêu tín chỉ để tốt nghiệp?",
+ "history": [{"role": "user", "content": "…"}, {"role": "assistant", "content": "…"}],
+ "document_ids": null,
+ "options": {"limit": 5, "debug": false}}
+```
+
+`question` 1–2.000 ký tự; `history` tối đa 12 tin nhắn (6 lượt); `document_ids` tối đa 100, `null` = cả kho.
+
+Sự kiện SSE (`event:` / `data:` JSON):
+
+| Sự kiện | Dữ liệu |
+|---|---|
+| `stage` | `{"stage": "queued" \| "analyzing" \| "retrieving" \| "generating", "position": 1}` (`position` khi xếp hàng chờ LLM) |
+| `sources` | `{"query": "<câu đã viết lại>", "sources": [Source…]}` trước khi gọi LLM |
+| `answer` | `{"text": "…[1]…[2]"}` (một lần; khi LLM có stream thì đổi thành nhiều `delta`) |
+| `done` | Kết quả cuối (dưới) |
+| `error` | `{"code": "llm_timeout" \| "llm_unavailable" \| "busy" \| "search_unavailable", "message": "…"}` |
+
+Kết quả cuối (cũng là body khi gọi JSON):
+
+```json
+{"status": "answered",
+ "answer": "Sinh viên cần tối thiểu 120 tín chỉ [1].",
+ "query": "Sinh viên cần bao nhiêu tín chỉ để tốt nghiệp?",
+ "citations": [{"n": 1, "document_id": "6f1c…", "filename": "quy-che.pdf", "page": 3, "bbox": [..], "bboxes": [..],
+                "page_width": 1191, "page_height": 1684, "unit_id": "…", "text": "…", "rerank_score": 0.91}],
+ "sources": [Source…],
+ "timing_ms": {"analyze": 0, "retrieve": 210, "rerank": 120, "llm": 18400, "total": 18800},
+ "llm_usage": {"prompt_tokens": 2600, "completion_tokens": 120}}
+```
+
+`status`:
+
+| Giá trị | Khi nào | `answer` |
+|---|---|---|
+| `answered` | có câu trả lời và ít nhất một trích dẫn hợp lệ | văn bản có `[n]` |
+| `insufficient_evidence` | điểm rerank cao nhất < ngưỡng, LLM báo không đủ thông tin, hoặc câu trả lời không có trích dẫn hợp lệ | câu từ chối cố định + gợi ý hỏi lại; `sources` vẫn trả để người dùng tự xem |
+| `clarify` | bước phân tích thấy câu hỏi mơ hồ (chỉ khi bật phân tích) | câu hỏi lại người dùng |
+| `chitchat` | chào hỏi, cảm ơn (luật đơn giản, không gọi LLM) | câu trả lời cố định |
+
+`page` trong `citations` đếm **từ 0** như payload Qdrant; UI cộng 1 khi gọi ảnh trang.
+
+`POST /v1/retrieve`: `{"query", "limit" (1–50), "mode" (hybrid|dense|sparse), "rerank" (bool), "document_ids"}` →
+`{"results": [Source…], "took_ms": …}`. Không gọi LLM; dùng cho debug và đánh giá.
+
+`GET /health/live`, `/health/ready` (ready khi Qdrant trả lời và embedder đã nạp; LLM không sẵn sàng chỉ báo
+trong `details`, vì `/v1/retrieve` vẫn chạy được).
+
+### 5.3 Service 3: chat (:8772)
+
+| Method | Đường dẫn | Mô tả |
+|---|---|---|
+| `GET` | `/` | UI (HTML/JS tĩnh, không build step, như web demo) |
+| `POST` / `GET` | `/api/conversations` | Tạo / liệt kê phiên (kho chung nên phiên không gắn người dùng; lưu `client_id` của trình duyệt để lọc) |
+| `GET` / `DELETE` | `/api/conversations/{id}` | Xem (kèm tin nhắn) / xóa phiên |
+| `POST` | `/api/conversations/{id}/messages` | Gửi câu hỏi, trả SSE chuyển tiếp từ qa |
+| `*` | `/api/documents*` | Proxy sang mini_backend (trình duyệt chỉ cần một origin, không phải xử lý CORS) |
+
+### 5.4 Qdrant: hợp đồng giữa Service 1 và qa
+
+Collection `ocr_chunks`, schema như [RETRIEVAL.md](RETRIEVAL.md#collection-ocr_chunks). qa chỉ đọc. qa kiểm tra
+`embed_model` của point trùng với model nó dùng để embed câu hỏi (`BAAI/bge-m3@5617a9f`); lệch thì
+`/health/ready` báo lỗi thay vì trả kết quả sai. Đổi schema payload là thay đổi hợp đồng: tăng phiên bản trong
+`service_contracts` và sửa cả hai bên trong cùng commit.
+
+### 5.5 Sự kiện tài liệu (outbox, sẵn cho Kafka)
+
+Bảng `outbox` trong DB của mini_backend, mỗi lần đổi trạng thái ghi một dòng trong cùng transaction:
+
+```json
+{"event_id": "uuid", "type": "document.submitted | document.processing | document.indexing | document.ready | document.failed | document.deleted",
+ "document_id": "…", "job_id": "…", "status": "…", "error": null, "occurred_at": "2026-12-18T08:00:00Z", "version": 1}
+```
+
+Giai đoạn demo không ai tiêu thụ outbox (chỉ để tra cứu và kiểm thử). Khi có Kafka, một process đọc outbox và
+publish theo thứ tự (topic `document-status`, key = `document_id`).
+
+## 6. Thiết kế qa chi tiết
+
+```text
+question + history
+  │
+  ├─ 0. chitchat? (luật: câu ngắn khớp mẫu chào/cảm ơn)            → trả ngay, không LLM
+  ├─ 1. phân tích (QA_ANALYZE=auto: chỉ khi có history)               → LLM, max_tokens 80, temperature 0
+  │     ra một dòng: câu hỏi độc lập; lỗi/timeout 15 s → dùng câu gốc
+  ├─ 2. retrieve: BGE-M3 (CPU) → Qdrant hybrid RRF, 30 ứng viên, lọc document_ids
+  ├─ 3. rerank: bge-reranker-v2-m3 (GPU fp16) trên 30 ứng viên → giữ tối đa 5 có điểm ≥ QA_MIN_RERANK
+  │     gộp chunk liền kề cùng tài liệu (chunk_index liên tiếp) thành một nguồn
+  ├─ 4. điểm cao nhất < QA_EVIDENCE_THRESHOLD                         → insufficient_evidence, không gọi LLM
+  ├─ 5. ghép prompt: hệ thống + nguồn [1]..[k] (≤ QA_CONTEXT_TOKENS) + 2 lượt gần nhất + câu hỏi
+  ├─ 6. LLM: max_tokens 512, temperature 0, enable_thinking=false, timeout 120 s, xếp hàng (1 lời gọi một lúc)
+  └─ 7. hậu kiểm bằng code: tách [n], bỏ n không tồn tại, dấu hiệu "KHÔNG ĐỦ THÔNG TIN" hoặc 0 trích dẫn hợp lệ
+        → insufficient_evidence; còn lại → answered + citations
+```
+
+| Tham số (biến môi trường) | Mặc định ban đầu | Cách chốt |
+|---|---|---|
+| `QA_LLM_URL`, `QA_LLM_MODEL` | `http://127.0.0.1:8090/v1`, `qwen3.5-4b` | |
+| `QA_ANALYZE` | `auto` (`always` / `off`) | so độ trễ và độ đúng câu hỏi nối tiếp ở bước 8 |
+| `QA_CANDIDATES` | 30 | |
+| `QA_TOP_K` | 5 | |
+| `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` | hiệu chỉnh ở bước 4 | chọn ngưỡng sao cho ≥ 95% câu có đáp án không bị từ chối nhầm, đo tỉ lệ từ chối đúng câu ngoài phạm vi |
+| `QA_CONTEXT_TOKENS` | 2.500 | đếm bằng tokenizer Qwen (`/data/llm/models/Qwen3.5-4B`, đọc được), dự phòng ước lượng ký tự/3 |
+| `QA_LLM_TIMEOUT` | 120 s | |
+| `QA_MAX_WAITING` | 3 | quá số người chờ LLM → `busy` (HTTP 503, `Retry-After`) |
+| `QA_RERANK_DEVICE` | `cuda:0` | `cpu` khi GPU không đủ |
+
+Prompt hệ thống (bản đầu, sẽ chỉnh ở bước 5):
+
+```text
+Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu được cung cấp.
+- Chỉ dùng thông tin trong các nguồn [1]..[k] dưới đây. Không dùng kiến thức ngoài.
+- Sau mỗi câu có thông tin từ nguồn, ghi số nguồn trong ngoặc vuông, ví dụ [1] hoặc [1][3].
+- Nếu các nguồn không chứa câu trả lời, chỉ trả lời đúng một dòng: KHÔNG ĐỦ THÔNG TIN
+- Trả lời bằng tiếng Việt, ngắn gọn, giữ nguyên số liệu, tên riêng, mã số như trong nguồn.
+```
+
+Mỗi nguồn trong prompt: `[n] {filename}, trang {page+1}, mục {section_path cuối}\n{text}`.
+
+Vì sao không có bước "LLM kiểm tra câu trả lời" như bản vẽ: mỗi lời gọi LLM thêm 10–20 s với server hiện tại.
+Kiểm tra bằng code (trích dẫn tồn tại, có ít nhất một trích dẫn) và ngưỡng rerank đặt trước LLM bao được hai
+nhánh "pass" và "không đủ dẫn chứng → từ chối hoặc hỏi lại". Khi có LLM nhanh hơn, thêm bước kiểm tra bằng LLM
+sau `QA_VERIFY=llm` mà không đổi hợp đồng.
+
+## 7. Bố cục repo sau khi triển khai
+
+```text
+src/
+├── mineru/, mineru_vietocr_engine/, ocr_chunking/, ocr_index/, web_demo/   Service 1 (giữ nguyên; web_demo là công cụ kiểm tra OCR)
+├── service_contracts/   models.py (Pydantic: Document, Source, Citation, AnswerRequest/Result, Event), version
+├── mini_backend/        app.py, settings.py, db.py, storage.py, ocr_client.py, poller.py, events.py
+├── qa_service/          app.py, settings.py, retrieval.py, rerank.py, analyze.py, prompts.py, llm.py, citations.py, pipeline.py
+└── chat_service/        app.py, settings.py, db.py, history.py, qa_client.py, backend_proxy.py, static/{index.html,app.js,style.css}
+bin/    backend.sh, qa.sh, chat.sh, fetch-reranker-model.sh, up.sh (chạy cả bộ để phát triển)
+config/ backend.env.example, qa.env.example, chat.env.example, ocr-rag-2-chat-{backend,qa,chat}.service
+var/    files/, backend/, chat/  (ngoài git, như engine-data/ và qdrant/)
+tests/  test_contracts.py, test_backend.py, test_qa_*.py, test_chat.py, test_e2e_fake.py
+```
+
+Một `.venv` dùng chung (qa cần torch/transformers cho embed và rerank, đã có sẵn). mini_backend và chat **không
+được import torch** (kiểm bằng test như API của Service 1). Thêm `httpx` (client HTTP async) vào dependency, ghim
+trong `config/constraints.txt`.
+
+## 8. Kế hoạch triển khai
+
+Mỗi bước kết thúc bằng: test mới chạy qua cùng toàn bộ test cũ (`.venv/bin/python -m pytest`), tài liệu cập nhật,
+một commit. Thứ tự đặt qa trước mini_backend và chat vì qa thử được ngay trên dữ liệu đã index và là phần nhiều
+rủi ro nhất (chất lượng, độ trễ).
+
+| Bước | Nội dung | Phụ thuộc | Độ lớn |
+|---|---|---|---|
+| 0 | Commit embedding/Qdrant | | xong (`457f907`) |
+| 1 | Tài liệu này | 0 | xong |
+| 2 | Nền chung: contracts, bố cục, script, cổng | 1 | nhỏ |
+| 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | nhỏ |
+| 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | vừa |
+| 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | lớn |
+| 6 | mini_backend | 2, 3 | vừa |
+| 7 | chat service + UI | 5, 6 | lớn |
+| 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | vừa |
+| 9 | Vận hành: systemd, log, tài liệu | 8 | nhỏ |
+
+### Bước 2: nền chung
+
+Việc:
+1. Giải phóng cổng 8765 (đang có `python3 -m http.server 8765` không thuộc repo; hỏi người chạy trước khi tắt),
+   hoặc đổi cổng Service 1 trong cấu hình.
+2. Tạo `src/service_contracts/models.py`: `Document`, `DocumentStatus`, `Source`, `Citation`, `AnswerRequest`,
+   `AnswerResult`, `AnswerStatus`, `StreamEvent`, `DocumentEvent`; hằng `CONTRACT_VERSION = 1`, `EMBED_MODEL`
+   (import từ `ocr_index` để không lệch).
+3. `pyproject.toml`: thêm `service_contracts*`, `mini_backend*`, `qa_service*`, `chat_service*` vào
+   `packages.find`, package-data cho `chat_service/static`; entrypoint `ocr-backend-serve`, `ocr-qa-serve`,
+   `ocr-chat-serve`; dependency `httpx` (ghim trong constraints).
+4. `bin/backend.sh`, `bin/qa.sh`, `bin/chat.sh` theo mẫu `bin/serve.sh` (đặt biến bundle/data, mặc định
+   `--host 127.0.0.1` và cổng ở mục 2); `bin/up.sh` chạy Qdrant + 4 service trong một phiên tmux hoặc nền, log vào
+   `var/logs/`.
+5. `config/{backend,qa,chat}.env.example` với mọi biến ở mục 5–6.
+
+Xong khi: `pip install -e .` cài được; ba entrypoint chạy và trả `/health/live`; `tests/test_contracts.py` kiểm
+tra serialize/deserialize các model và ví dụ JSON trong tài liệu này parse được.
+
+### Bước 3: thay đổi ở Service 1
+
+Việc:
+1. `DELETE /v1/documents/{document_id}`: gọi `ChunkStore.delete_document()`; trả số point đã xóa. Job đang
+   `indexing` cho tài liệu đó → 409. Ghi vào `docs/API.md` và `docs/openapi.json` (`tools/export_engine_openapi.py`).
+2. Biến `OCR_ENGINE_SEARCH=on|off` (mặc định `on` để không phá web demo): `off` thì API không nạp BGE-M3 trên
+   CPU và `/v1/search` trả 404; dùng khi qa chạy, tiết kiệm ~2.2 GB RAM. Ô tìm của web demo ẩn khi `off`.
+3. Chunk ngắn: quy tắc gộp `< 40 token` đã có (cùng trang, cột, mục). Đo trên 11 tài liệu mẫu tỉ lệ chunk dưới 40
+   token còn lại; nếu đáng kể (ví dụ > 15%), thử nới điều kiện "cùng mục" cho trang thưa chữ, so hit@5 bằng
+   `tools/eval/eval_retrieval.py`. Không đổi nếu số đo xấu đi. Phía qa đã có lưới an toàn (gộp chunk liền kề ở
+   bước 3 của pipeline).
+4. Header trang (`metadata.pageHeaders`, xem [KNOWN_ISSUES.md](KNOWN_ISSUES.md) mục 1) hiện **không** nằm trong
+   `embedText` (chỉ có 2 cấp mục cuối + text). Quyết định: ghi là giới hạn đã biết của RAG (câu hỏi về tên/liên
+   hệ ở đầu trang CV), hoặc thêm một unit `kind=page_header` cho trang có header; nếu thêm, đo lại bằng
+   `eval_retrieval.py` vì đổi `policy` của chunk.
+
+Xong khi: test cho endpoint xóa (point biến mất, 404 khi không có, 409 khi đang index) và cho `OCR_ENGINE_SEARCH=off`.
+
+### Bước 4: qa phần truy hồi
+
+Việc:
+1. `qa_service/retrieval.py`: dùng lại `ocr_index.search()` (BGE-M3 CPU, `QA_SEARCH_THREADS=4`), nạp nền lúc
+   khởi động như Service 1 đang làm. Kiểm `embed_model` của collection (đọc 1 point) khớp `EMBED_MODEL`.
+2. `bin/fetch-reranker-model.sh`: tải `BAAI/bge-reranker-v2-m3` (ghim commit + SHA-256 như
+   `fetch-embedding-model.sh`) vào `models/bge-reranker-v2-m3`; ghi giấy phép vào `THIRD_PARTY_NOTICES.md`.
+3. `qa_service/rerank.py`: `Reranker.score(query, texts) -> list[float]` (sigmoid logit), batch 16, fp16 trên GPU,
+   giới hạn 512 token mỗi cặp. Dùng `embedText` hay `text`: thử cả hai ở bước 4.5.
+4. Gộp chunk liền kề cùng tài liệu (`chunk_index` liên tiếp, cùng `page` hoặc trang kế) thành một nguồn, giữ
+   danh sách `unit_id` và `bboxes`.
+5. Mở rộng bộ đánh giá: `data/eval/queries.jsonl` (40 câu có đáp án) + **20 câu không có đáp án trong kho**
+   (`"answerable": false`). Sửa `tools/eval/eval_retrieval.py` để chạy qua qa `/v1/retrieve` với `rerank` bật/tắt,
+   in hit@1, hit@5, MRR và phân bố điểm rerank cao nhất của hai nhóm câu.
+6. Chốt `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` từ phân bố đó; ghi số đo vào `docs/EVALUATION.md`.
+
+Xong khi: `/v1/retrieve` chạy; rerank không làm hit@5 tụt so với hybrid (1.000) và cải thiện hit@1 (hiện 0.800),
+hoặc ghi rõ nếu không; có ngưỡng đã chọn và lý do; thời gian rerank 30 ứng viên trên V100 được đo (mục tiêu
+< 300 ms). Test: retrieval với Qdrant local mode (như `tests/test_index.py`), reranker giả.
+
+### Bước 5: qa phần trả lời
+
+Việc:
+1. `llm.py`: `LLMClient.chat(messages, max_tokens, temperature, timeout)` bằng httpx tới API kiểu OpenAI; luôn gửi
+   `enable_thinking: false`; trả `text`, `usage`, `finish_reason`. Hàng đợi trong process: `asyncio.Semaphore(1)`
+   + đếm người chờ, quá `QA_MAX_WAITING` → `busy`. Ghi log `in/out token` và thời gian từng lời gọi.
+2. `analyze.py`: luật chitchat; viết lại câu hỏi khi có history (`QA_ANALYZE`); lỗi/timeout thì dùng câu gốc.
+3. `prompts.py`: prompt hệ thống ở mục 6, định dạng nguồn, cắt theo `QA_CONTEXT_TOKENS` (tokenizer Qwen).
+4. `citations.py`: tách `[n]`/`[n][m]`/`[n, m]`, bỏ số không hợp lệ và báo trong `debug`, nhận dạng câu
+   "KHÔNG ĐỦ THÔNG TIN" (không phân biệt hoa thường, có thể kèm dấu câu), quyết định `status`.
+5. `pipeline.py` + `app.py`: `/v1/answer` SSE và JSON theo mục 5.2; client ngắt kết nối thì bỏ chờ nhưng không
+   hủy được lời gọi LLM đang chạy (server `:8090` không hỗ trợ), ghi log.
+6. Đo độ trễ thật trên 10 câu: phân tách `analyze/retrieve/rerank/llm`, khi GPU rảnh và khi Service 1 đang OCR
+   một PDF lớn. Ghi vào `docs/EVALUATION.md`.
+
+Xong khi: test với LLM giả (httpx `MockTransport`) cho đủ 4 `status`, trích dẫn sai số, LLM timeout, `busy`,
+thứ tự sự kiện SSE; chạy thật trả lời đúng ít nhất các câu mẫu trong `examples/`; có số đo độ trễ.
+
+Rủi ro: Qwen3.5-4B fp16 trên V100 có thể bỏ trích dẫn hoặc trích sai số nguồn. Giảm thiểu: ví dụ mẫu một-lần
+(one-shot) trong prompt; nếu vẫn kém, chuyển sang yêu cầu trả JSON `{"answer", "citations": [..]}` và kiểm tra
+cấu trúc. Theo dõi thêm lỗi tràn số fp16 (đầu ra rỗng hoặc lặp ký tự) với ngữ cảnh dài.
+
+### Bước 6: mini_backend
+
+Việc:
+1. `db.py`: SQLite WAL, bảng `documents` (cột như JSON ở 5.1 + `deleted_at`, `attempts`), `outbox`; unique index
+   `sha256` trên tài liệu chưa xóa; migration theo `PRAGMA user_version` như `store.py` của Service 1.
+2. `storage.py`: `FileStorage(root)`; ghi stream vào `tmp/`, fsync, đổi tên atomic; quyền 0600; không bao giờ
+   dùng tên file người dùng làm đường dẫn.
+3. `ocr_client.py`: `submit(document)` gọi `from-server` với `Idempotency-Key: doc-{document_id}`, `index=true`;
+   `status(job_id)`; `delete(document_id)`; `page(job_id, n)`.
+4. `poller.py`: tác vụ nền mỗi 2 s cho tài liệu `uploaded/processing/indexing`; gửi lại tài liệu `uploaded` với
+   giãn cách tăng dần (2, 4, 8, 16, 32 s), quá 5 lần → `failed`; ánh xạ trạng thái theo bảng ở 4.1; mỗi lần đổi
+   ghi outbox trong cùng transaction.
+5. `app.py`: các endpoint ở 5.1; khởi động lại thì poller tự nhặt các tài liệu dở (không cần bước phục hồi riêng
+   vì Service 1 idempotent theo key).
+
+Xong khi: test với Service 1 giả: upload → ready; trùng sha256; Service 1 chưa ready rồi ready; job failed;
+index failed; xóa (kể cả 409 khi đang xử lý); khởi động lại giữa chừng. Chạy thật: upload một PDF qua `curl`
+tới `ready` và thấy point trong Qdrant.
+
+### Bước 7: chat service và UI
+
+Việc:
+1. `db.py`/`history.py`: bảng `conversations(id, client_id, title, created_at, updated_at)`,
+   `messages(id, conversation_id, role, content, status, citations JSON, sources JSON, timing JSON, created_at)`.
+   Tiêu đề phiên = 60 ký tự đầu câu hỏi đầu tiên (không gọi LLM).
+2. `qa_client.py`: gọi `/v1/answer` SSE, chuyển tiếp từng sự kiện; lưu tin nhắn assistant khi `done` hoặc `error`
+   (lưu cả lỗi để người dùng thấy và hỏi lại).
+3. `backend_proxy.py`: proxy `/api/documents*` sang mini_backend, stream upload (không đọc cả file vào RAM).
+4. UI (`static/`), một trang, theo phong cách web demo:
+   - cột trái: danh sách phiên, nút phiên mới; khu tài liệu: upload (kéo thả), danh sách với trạng thái
+     (poll 3 s khi còn tài liệu chưa xong), xóa;
+   - giữa: hội thoại; trong lúc chờ hiện giai đoạn (`đang tìm`, `đang chờ LLM (vị trí 2)`, `đang viết`) và các
+     nguồn ngay khi có sự kiện `sources`; câu trả lời hiện `[n]` thành nút;
+   - bấm `[n]`: khung bên phải hiện ảnh trang (`/api/documents/{id}/pages/{page+1}`) và tô `bboxes` (tỉ lệ theo
+     `page_width/page_height`, như tab Chunk của web demo);
+   - `insufficient_evidence` và `clarify` hiện khác màu, kèm các nguồn gần nhất;
+   - tùy chọn "chỉ hỏi trong tài liệu đã chọn" → gửi `document_ids`.
+5. Văn bản từ người dùng, tài liệu, LLM luôn gán bằng `textContent` (không `innerHTML`), như web demo.
+
+Xong khi: test API chat với qa và backend giả (tạo phiên, gửi câu hỏi, SSE chuyển tiếp đúng thứ tự, lưu tin
+nhắn, proxy upload); `tools/smoke_chat.py` chạy luồng upload → ready → hỏi → có trích dẫn trên hệ thống thật.
+
+### Bước 8: đánh giá và smoke test đầu-cuối
+
+Việc:
+1. Bộ câu hỏi `data/eval/qa.jsonl` (ngoài git), khoảng 50 câu do người **chưa đọc chunk** soạn từ tài liệu thật:
+   30 câu có đáp án (ghi đáp án ngắn + tài liệu + trang), 10 câu nối tiếp (có history), 10 câu ngoài phạm vi.
+2. `tools/eval/eval_qa.py`: gọi `/v1/answer` (JSON), ghi bảng kết quả; chấm tự động phần đo được: trích dẫn đúng
+   tài liệu/trang, từ chối đúng câu ngoài phạm vi, từ chối nhầm câu có đáp án, độ trễ p50/p95; xuất file để người
+   chấm độ đúng câu trả lời (đúng / đúng một phần / sai / bịa).
+3. So `QA_ANALYZE=auto` với `off` trên 10 câu nối tiếp.
+4. `tools/smoke_chat.py` vào `bin/smoke.sh`.
+
+Xong khi: số đo ghi trong `docs/EVALUATION.md` mục "Hỏi đáp"; danh sách lỗi điển hình và việc cần làm tiếp.
+
+### Bước 9: vận hành
+
+Việc: unit systemd cho backend, qa, chat (mẫu `config/ocr-rag-2-chat.service`, cùng `UMask`, `ProtectSystem`);
+thứ tự khởi động (Qdrant → Service 1 → qa → backend → chat); log có `X-Request-ID`; `/metrics` đơn giản cho qa
+(số câu hỏi theo `status`, độ trễ LLM); cập nhật README (bảng trạng thái, bắt đầu nhanh), `docs/OPERATIONS.md`,
+`docs/ARCHITECTURE.md` (trỏ về tài liệu này).
+
+Xong khi: khởi động lại máy, cả bộ tự lên; `bin/smoke.sh` qua.
+
+## 9. Việc để sau giai đoạn demo
+
+- Kafka thay HTTP/poll (mục 2, bảng thay thế); MinIO; PostgreSQL/Redis; nối BE lớn.
+- Xác thực giữa các service và người dùng; phân quyền theo tài liệu khi có nhiều kho (thêm `workspace_id`
+  vào payload Qdrant, có index keyword, qa luôn lọc theo nó).
+- LLM nhanh hơn có batching và stream (vLLM/llama.cpp bản hỗ trợ sm70, hoặc LLM của hệ thống lớn); khi đó bật
+  stream từng token và bước kiểm tra bằng LLM (`QA_VERIFY=llm`).
+- Ưu tiên GPU: tạm dừng nhận job OCR lớn khi đang có người chờ câu trả lời (Service 1 đã có hàng đợi riêng).

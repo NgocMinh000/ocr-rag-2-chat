@@ -64,6 +64,7 @@ Không chạy CLI OCR cùng lúc với server trên cùng GPU.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc service và bản đồ mã nguồn |
 | [docs/CHUNKING.md](docs/CHUNKING.md) | Quy tắc chuẩn hóa, chia chunk, schema unit |
 | [docs/RETRIEVAL.md](docs/RETRIEVAL.md) | Embedding BGE-M3, Qdrant, index tự động, tìm kiếm hybrid |
+| [docs/SERVICES.md](docs/SERVICES.md) | Kiến trúc 3 service (ocr, qa, chat) + backend tạm, hợp đồng API, kế hoạch triển khai |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | Cách đo chất lượng/tốc độ và kết quả hiện tại |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Biến môi trường, systemd, mạng, phục hồi |
 | [docs/API.md](docs/API.md), [docs/openapi.json](docs/openapi.json) | Hợp đồng HTTP API |
