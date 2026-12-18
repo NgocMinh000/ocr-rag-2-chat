@@ -2,66 +2,128 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Hỏi đáp tài liệu</title>
+<meta name="theme-color" content="#faf9f5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23b9583a'/%3E%3Cpath d='M7 6.5h7l3 3V17.5H7z' fill='none' stroke='white' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M9.5 12h5M9.5 14.5h3.5' stroke='white' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preload" href="/static/fonts/source-serif-4-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
+<!-- Bộ icon (nét 1.6, bo tròn); JS dùng qua <use href="#i-…">. -->
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></symbol>
+  <symbol id="i-books" viewBox="0 0 24 24"><path d="M4.5 5h4v14.5h-4zM10 5h4v14.5h-4z"/><path d="m15.4 6 3.8-1 3.3 13.6-3.8 1z"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-7.8 7.8a5 5 0 0 1-7.1-7.1l7.8-7.8a3.3 3.3 0 0 1 4.7 4.7l-7.8 7.8a1.7 1.7 0 0 1-2.4-2.4L14.6 7.3"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h4"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+  <symbol id="i-scope" viewBox="0 0 24 24"><path d="M4 6.5h16M7 12h10M10 17.5h4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 21 19.5H3z"/><path d="M12 10v4.5M12 17v.01"/></symbol>
+  <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.8v.01"/></symbol>
+</svg>
+
 <a class="skip-link" href="#question">Bỏ qua tới ô hỏi</a>
-<header class="topbar">
-  <div class="brand"><span class="mark" aria-hidden="true">H</span><span class="brand-name">Hỏi đáp tài liệu</span></div>
-  <button id="side-toggle" class="ghost small" type="button" aria-controls="side" aria-expanded="false">Phiên và tài liệu</button>
-  <span id="service-status" class="service-status" role="status"><i aria-hidden="true"></i><span>Đang kiểm tra…</span></span>
-</header>
 
-<main class="layout">
-  <aside id="side" class="side" aria-label="Phiên và tài liệu">
-    <section class="panel">
-      <div class="panel-head"><h2>Phiên</h2><button id="new-conv" class="ghost small" type="button">Phiên mới</button></div>
+<div id="app" class="app">
+  <aside id="side" class="side" aria-label="Phiên và kho tài liệu">
+    <div class="side-top">
+      <div class="brand"><span class="mark" aria-hidden="true"><svg><use href="#i-doc"/></svg></span><span class="brand-name">Hỏi đáp tài liệu</span></div>
+      <button id="side-close" class="icon-btn" type="button" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên"><svg><use href="#i-panel"/></svg></button>
+    </div>
+    <nav class="side-nav">
+      <button id="new-conv" class="nav-item nav-new" type="button"><span class="nav-icon"><svg><use href="#i-plus"/></svg></span>Phiên mới</button>
+      <button id="open-docs" class="nav-item" type="button"><span class="nav-icon"><svg><use href="#i-books"/></svg></span>Kho tài liệu<span id="doc-count" class="nav-count"></span></button>
+    </nav>
+    <section class="recents" aria-labelledby="recents-heading">
+      <h2 id="recents-heading" class="side-heading">Gần đây</h2>
       <ul id="conv-list" class="conv-list"></ul>
-      <p id="conv-empty" class="muted small-text">Chưa có phiên nào.</p>
+      <p id="conv-empty" class="side-empty">Các phiên hỏi đáp sẽ hiện ở đây.</p>
     </section>
-    <section class="panel">
-      <div class="panel-head"><h2>Tài liệu</h2><span id="doc-count" class="muted small-text"></span></div>
-      <label id="drop" class="drop" for="file-input">
-        <input id="file-input" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.jp2,.webp,.gif,.bmp,.tif,.tiff,.docx,.pptx,.xlsx,.txt">
-        <strong>Tải tài liệu lên</strong><span>Kéo thả hoặc bấm để chọn · PDF, ảnh, DOCX, PPTX, XLSX, TXT · tối đa 250 MB</span>
-      </label>
-      <ul id="upload-list" class="upload-list"></ul>
-      <ul id="doc-list" class="doc-list"></ul>
-      <p id="doc-empty" class="muted small-text">Kho chưa có tài liệu. Tải lên để bắt đầu hỏi.</p>
-    </section>
+    <div class="side-foot">
+      <span id="service-status" class="service-status" role="status"><i aria-hidden="true"></i><span>Đang kiểm tra dịch vụ…</span></span>
+    </div>
   </aside>
+  <div id="scrim" class="scrim" hidden></div>
 
-  <section class="chat" aria-label="Hội thoại">
+  <main class="chat is-empty" id="chat" aria-label="Hội thoại">
+    <header class="chat-head">
+      <button id="side-open" class="icon-btn" type="button" aria-controls="side" aria-expanded="false" aria-label="Mở thanh bên" title="Mở thanh bên"><svg><use href="#i-panel"/></svg></button>
+      <h1 id="conv-title" class="conv-title"></h1>
+      <button id="new-conv-top" class="icon-btn" type="button" aria-label="Phiên mới" title="Phiên mới"><svg><use href="#i-plus"/></svg></button>
+    </header>
+
     <div id="messages" class="messages" aria-live="polite">
       <div id="welcome" class="welcome">
-        <h1>Hỏi về nội dung tài liệu</h1>
-        <p>Câu trả lời chỉ dựa trên các tài liệu trong kho và có trích dẫn <span class="cite-sample">[1]</span>. Bấm vào số trích dẫn để xem đúng chỗ trên trang.</p>
+        <h2 class="welcome-title">Bạn muốn tìm gì trong tài liệu?</h2>
+        <p id="welcome-sub" class="welcome-sub">Câu trả lời chỉ dựa trên tài liệu trong kho, kèm số trích dẫn để mở đúng chỗ trên trang gốc.</p>
       </div>
     </div>
-    <form id="ask" class="ask">
-      <p id="scope" class="scope hidden"></p>
-      <div class="ask-row">
-        <textarea id="question" rows="2" maxlength="2000" placeholder="Nhập câu hỏi… (Enter để gửi, Shift+Enter xuống dòng)" aria-label="Câu hỏi"></textarea>
-        <button id="send" class="primary" type="submit">Gửi</button>
-      </div>
-    </form>
-  </section>
 
-  <aside id="viewer" class="viewer hidden" aria-label="Trang được trích dẫn">
+    <div class="composer-wrap">
+      <form id="ask" class="composer">
+        <ul id="upload-list" class="attach-list" aria-label="Tài liệu đang tải lên và xử lý"></ul>
+        <label for="question" class="visually-hidden">Câu hỏi</label>
+        <textarea id="question" rows="1" maxlength="2000" placeholder="Hỏi về nội dung tài liệu…" enterkeyhint="send"></textarea>
+        <div class="composer-bar">
+          <button id="attach" class="icon-btn" type="button" aria-label="Tải tài liệu lên kho" title="Tải tài liệu lên kho"><svg><use href="#i-clip"/></svg></button>
+          <button id="scope" class="scope-chip" type="button" aria-haspopup="dialog"><svg><use href="#i-scope"/></svg><span id="scope-text">Cả kho</span></button>
+          <button id="send" class="send" type="submit" aria-label="Gửi câu hỏi" title="Gửi (Enter)"><svg><use href="#i-up"/></svg></button>
+        </div>
+      </form>
+      <p class="composer-note">Enter để gửi, Shift + Enter để xuống dòng. Kiểm tra trích dẫn trước khi dùng câu trả lời.</p>
+    </div>
+    <input id="file-input" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true" accept=".pdf,.png,.jpg,.jpeg,.jp2,.webp,.gif,.bmp,.tif,.tiff,.docx,.pptx,.xlsx,.txt">
+  </main>
+
+  <aside id="viewer" class="viewer" aria-label="Trang được trích dẫn" hidden>
     <div class="viewer-head">
-      <div><h2 id="viewer-title"></h2><p id="viewer-meta" class="muted small-text"></p></div>
-      <button id="viewer-close" class="ghost small" type="button" aria-label="Đóng khung trích dẫn">Đóng</button>
+      <div class="viewer-titles"><h2 id="viewer-title"></h2><p id="viewer-meta"></p></div>
+      <a id="viewer-file" class="icon-btn" target="_blank" rel="noopener" aria-label="Mở file gốc" title="Mở file gốc"><svg><use href="#i-external"/></svg></a>
+      <button id="viewer-close" class="icon-btn" type="button" aria-label="Đóng khung trích dẫn" title="Đóng"><svg><use href="#i-x"/></svg></button>
     </div>
     <div id="viewer-body" class="viewer-body">
       <figure id="viewer-page" class="page"><img id="viewer-img" alt=""></figure>
-      <p id="viewer-message" class="muted"></p>
+      <p id="viewer-message" class="viewer-message"></p>
     </div>
-    <blockquote id="viewer-quote" class="quote"></blockquote>
-    <a id="viewer-file" class="small-text" target="_blank" rel="noopener">Mở file gốc</a>
+    <div class="viewer-quote">
+      <h3>Đoạn được trích</h3>
+      <blockquote id="viewer-quote"></blockquote>
+    </div>
   </aside>
-</main>
+</div>
+
+<dialog id="docs" class="docs" aria-labelledby="docs-title">
+  <div class="docs-head">
+    <div>
+      <h2 id="docs-title">Kho tài liệu</h2>
+      <p id="docs-sub" class="docs-sub"></p>
+    </div>
+    <button id="docs-close" class="icon-btn" type="button" aria-label="Đóng"><svg><use href="#i-x"/></svg></button>
+  </div>
+  <label id="drop" class="drop" for="file-input">
+    <svg aria-hidden="true"><use href="#i-up"/></svg>
+    <span><strong>Kéo thả file vào đây</strong> hoặc bấm để chọn</span>
+    <small>PDF, ảnh, DOCX, PPTX, XLSX, TXT, tối đa 250 MB mỗi file. Mọi người dùng chung một kho.</small>
+  </label>
+  <p id="docs-hint" class="docs-hint">Đánh dấu tài liệu để chỉ hỏi trong các tài liệu đó; không đánh dấu thì hỏi cả kho.</p>
+  <ul id="doc-list" class="doc-list"></ul>
+  <p id="doc-empty" class="docs-empty">Kho chưa có tài liệu. Tải một file lên để bắt đầu hỏi.</p>
+  <div class="docs-foot">
+    <button id="scope-clear" class="btn btn-quiet" type="button">Bỏ chọn, hỏi cả kho</button>
+    <button id="docs-done" class="btn btn-dark" type="button">Xong</button>
+  </div>
+</dialog>
+
+<div id="dropping" class="dropping" hidden><div><svg aria-hidden="true"><use href="#i-up"/></svg><p>Thả file để tải vào kho tài liệu</p></div></div>
+<div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="vi" data-radius="sharp">
+<html lang="vi">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MinerU · VietOCR: kiểm thử OCR tiếng Việt trên máy cục bộ</title>
 <meta name="description" content="Tải PDF, DOCX hoặc ảnh lên engine MinerU · VietOCR cục bộ, đối chiếu trang gốc với vùng khoanh và đọc kết quả tiếng Việt.">
-<meta name="theme-color" content="#f7f7f5">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230f766e'/%3E%3Cpath d='M6 17V7l6 6 6-6v10' fill='none' stroke='white' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#faf9f5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23b9583a'/%3E%3Cpath d='M6 17V7l6 6 6-6v10' fill='none' stroke='white' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/source-serif-4-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" defer></script>
 </head>
@@ -14,13 +15,13 @@
 <a class="skip-link" href="#workspace-main">Bỏ qua đến vùng kết quả</a>
 
 <header class="topbar">
-  <div class="brand"><span class="mark" aria-hidden="true">M</span><span class="brand-name">MinerU · VietOCR</span><span class="brand-sub">Kiểm thử OCR</span></div>
+  <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h4"/></svg></span><span class="brand-name">Kiểm thử OCR</span></div>
   <select id="history-select" aria-label="Chọn phiên gần đây"><option value="">Chọn phiên gần đây</option></select>
-  <div id="engine" class="engine-status" role="status" aria-live="polite"><i aria-hidden="true"></i><span>Đang kiểm tra engine…</span></div>
 </header>
 
 <div class="shell">
   <aside class="sidebar" aria-label="Tải tài liệu và lịch sử">
+    <div class="side-brand brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h4"/></svg></span><span><span class="brand-name">Kiểm thử OCR</span><span class="brand-sub">MinerU + VietOCR, chạy trên máy này</span></span></div>
     <section class="panel upload-panel" aria-labelledby="upload-heading">
       <h2 id="upload-heading">Tài liệu mới</h2>
       <div class="segmented" role="tablist" aria-label="Nguồn tài liệu">
@@ -48,7 +49,7 @@
         <select id="method"><option value="auto">Tự động: dùng text layer nếu có</option><option value="ocr">Ép OCR: nhận dạng lại mọi trang</option></select>
         <p id="route-hint" class="hint">Tự động giữ text layer khi có; sử dụng VietOCR cho trang cần OCR.</p>
       </div>
-      <button id="submit" class="btn btn--primary" disabled>Bắt đầu xử lý<svg class="m-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10m-4-4 4 4-4 4"/></svg></button>
+      <button id="submit" class="btn btn--primary" disabled>Bắt đầu xử lý</button>
       <p id="upload-status" class="form-status" role="status"></p>
     </section>
 
@@ -70,7 +71,10 @@
       <div id="history" class="history"><p class="muted">Chưa có tài liệu.</p></div>
     </section>
 
-    <p class="sidebar-note"><span class="dot dot--ok" aria-hidden="true"></span>Chạy cục bộ · MinerU 3.4.0 · VietOCR pretrained</p>
+    <div class="side-foot">
+      <div id="engine" class="engine-status" role="status" aria-live="polite"><i aria-hidden="true"></i><span>Đang kiểm tra engine…</span></div>
+      <p class="sidebar-note">MinerU 3.4.0 và VietOCR pretrained, xử lý cục bộ</p>
+    </div>
   </aside>
 
   <main id="workspace-main" tabindex="-1">
@@ -191,7 +195,7 @@
       </details>
     </div>
 
-    <footer class="page-foot">File và kết quả lưu trên máy chạy engine · bản kiểm thử một người dùng, không xác thực</footer>
+    <footer class="page-foot">File và kết quả lưu trên máy chạy engine. Bản kiểm thử một người dùng, không có đăng nhập.</footer>
   </main>
 </div>
 </body>
