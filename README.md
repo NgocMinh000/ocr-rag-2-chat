@@ -1,12 +1,13 @@
 # ocr-rag-2-chat
 
-Service đọc tài liệu tiếng Việt (PDF, ảnh, Office) thành văn bản có cấu trúc, rồi chia chunk để đưa vào
-tìm kiếm ngữ nghĩa (RAG) cho chat. Chạy độc lập trên một máy GPU: một API HTTP, một GPU worker thường trực
-và một web để kiểm tra kết quả.
+Hỏi đáp trên tài liệu tiếng Việt (PDF, ảnh, Office) trên một máy GPU: người dùng upload tài liệu, hệ thống
+OCR thành văn bản có cấu trúc, chia chunk, lưu vector vào Qdrant, rồi trả lời câu hỏi bằng LLM kèm trích dẫn
+trỏ tới trang gốc. Bản demo: một kho chung, không đăng nhập, không Kafka ([docs/SERVICES.md](docs/SERVICES.md)).
 
 ```text
-tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─► BGE-M3 dense+sparse ─► Qdrant ─► [chat]
-            src/mineru, src/mineru_vietocr_engine    src/ocr_chunking    src/ocr_index                chưa làm
+chat (UI, :8783) ──upload──► mini_backend (:8781) ──► Service 1 ocr (:8780): OCR → chunk → BGE-M3 ──► Qdrant
+     └──câu hỏi──► qa (:8782): viết lại câu hỏi → hybrid + rerank ◄────────────────────────────────┘
+                              → LLM Qwen3.5-4B (:8090, ngoài repo) → kiểm trích dẫn [n]
 ```
 
 | Bước | Trạng thái |
@@ -18,6 +19,8 @@ tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─�
 | Service qa: hỏi đáp bằng LLM (Qwen3.5-4B), trích dẫn `[n]`, SSE | Chạy được (`POST /v1/answer`, cổng 8782) |
 | Backend tạm (mini_backend): upload, registry tài liệu, gửi OCR + index, xóa, outbox | Chạy được (`/api/documents`, cổng 8781) |
 | Chat (Service 3): giao diện hỏi đáp, phiên, upload tài liệu, xem trang trích dẫn | Chạy được (`http://127.0.0.1:8783/`) |
+| Đánh giá hỏi đáp, smoke đầu-cuối | 31/33 đúng, 0 bịa trên bộ 53 câu ([docs/EVALUATION.md](docs/EVALUATION.md#hỏi-đáp)); `bin/smoke-chat.sh` |
+| Vận hành: unit systemd cả bộ, log có request id, `/metrics` của qa | Mẫu trong `config/`, đã chạy thử bằng systemd của user; chưa cài lên máy ([docs/OPERATIONS.md](docs/OPERATIONS.md)) |
 
 ## Cấu trúc thư mục
 
@@ -28,8 +31,12 @@ ocr-rag-2-chat/
 │   ├── mineru_vietocr_engine/   Service OCR: CLI, API (FastAPI), GPU worker, hàng đợi SQLite, xoay/nắn trang
 │   ├── ocr_chunking/            Chuẩn hóa output OCR và chia chunk để embedding
 │   ├── ocr_index/               Embedding BGE-M3 (dense + sparse), ghi/tìm trong Qdrant
-│   └── web_demo/                Web kiểm tra (static) + render preview; server phục vụ tại /
-├── bin/          Lệnh vận hành: install, serve, qdrant, engine (CLI), smoke, tải model phụ
+│   ├── web_demo/                Web kiểm tra (static) + render preview; server phục vụ tại /
+│   ├── qa_service/              Service 2: phân tích câu hỏi, truy hồi + rerank, LLM, kiểm trích dẫn
+│   ├── chat_service/            Service 3: UI hỏi đáp, phiên hội thoại
+│   ├── mini_backend/            Backend tạm: upload, registry tài liệu, gửi OCR
+│   └── service_contracts/, service_common/   Hợp đồng API dùng chung, request id, log, health
+├── bin/          Lệnh vận hành: install, up (cả bộ), serve/qa/backend/chat, qdrant, engine (CLI), smoke, tải model
 ├── config/       Mẫu env, unit systemd, ràng buộc phiên bản, SHA-256 model, mẫu fine-tune
 ├── docs/         Tài liệu (xem bảng bên dưới)
 ├── examples/     Ảnh kiểm thử, kết quả chuẩn, Python client
@@ -39,17 +46,18 @@ ocr-rag-2-chat/
 │
 ├── .venv/        (không có trong git) môi trường Python, tạo bằng bin/install.sh
 ├── models/       (không có trong git) model MinerU, VietOCR, xoay trang, nắn phẳng, BGE-M3
-├── var/          (không có trong git) dữ liệu chạy: job, SQLite, log (engine-data/), vector (qdrant/)
+├── var/          (không có trong git) dữ liệu chạy: engine-data/, qdrant/, files/, backend/, chat/, logs/
 └── data/         (không có trong git) dữ liệu thử nghiệm: mẫu, ground truth, kết quả đo
 ```
 
 ## Bắt đầu nhanh
 
 ```bash
-bin/install.sh                                   # một lần; xem docs/INSTALL.md (cần models/)
-bin/qdrant.sh &                                  # vector store, chỉ nghe 127.0.0.1:6333
-bin/serve.sh --host 127.0.0.1 --port 8780        # API + web, chờ /health/ready trả 200
-bin/up.sh start                                  # thay hai lệnh trên: chạy nền cả bộ (Qdrant, ocr, qa, backend, chat)
+bin/install.sh                                   # một lần; xem docs/INSTALL.md (cần models/, bin/fetch-reranker-model.sh)
+bin/up.sh start                                  # chạy nền cả bộ: Qdrant, ocr, qa, backend, chat; log ở var/logs/
+bin/up.sh status                                 # rồi mở http://127.0.0.1:8783/ ; bin/up.sh stop để dừng
+bin/smoke-chat.sh                                # upload PDF mẫu → hỏi → kiểm trích dẫn → dọn dẹp
+bin/qdrant.sh & bin/serve.sh --host 127.0.0.1 --port 8780   # hoặc chỉ OCR: Qdrant + API + web, chờ /health/ready
 bin/engine.sh run --input FILE.pdf --output data/runs/demo/FILE --parse-method ocr   # hoặc CLI một file
 .venv/bin/python -m ocr_chunking data/runs/demo/FILE --out data/runs/demo/chunks     # chunk kết quả CLI
 .venv/bin/python -m pytest                       # unit test
@@ -65,7 +73,7 @@ curl -s 127.0.0.1:8782/v1/answer -H 'Content-Type: application/json' \
 Giao diện hỏi đáp (sau `bin/up.sh start`) tại `http://127.0.0.1:8783/`; web demo OCR của Service 1 tại `http://127.0.0.1:8780/`.
 Kiểm tra cả luồng: `bin/smoke-chat.sh [FILE.pdf "Câu hỏi về FILE?"]`; đánh giá hỏi đáp: `tools/eval/eval_qa.py` ([docs/EVALUATION.md](docs/EVALUATION.md#hỏi-đáp)). Từ máy khác dùng SSH tunnel:
 `ssh -N -L 8783:127.0.0.1:8783 -L 8780:127.0.0.1:8780 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
-Không chạy CLI OCR cùng lúc với server trên cùng GPU.
+Không chạy CLI OCR cùng lúc với server trên cùng GPU. Chạy thường trực bằng systemd: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Tài liệu
 
@@ -78,7 +86,7 @@ Không chạy CLI OCR cùng lúc với server trên cùng GPU.
 | [docs/RETRIEVAL.md](docs/RETRIEVAL.md) | Embedding BGE-M3, Qdrant, index tự động, tìm kiếm hybrid |
 | [docs/SERVICES.md](docs/SERVICES.md) | Kiến trúc 3 service (ocr, qa, chat) + backend tạm, hợp đồng API, kế hoạch triển khai |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | Cách đo chất lượng/tốc độ và kết quả hiện tại |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Biến môi trường, systemd, mạng, phục hồi |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | systemd cả bộ, log, `/metrics`, biến môi trường, mạng, phục hồi |
 | [docs/API.md](docs/API.md), [docs/openapi.json](docs/openapi.json) | Hợp đồng HTTP API |
 | [docs/WEB_DEMO.md](docs/WEB_DEMO.md) | Web kiểm tra: đối chiếu hai cột, tab Chunk |
 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) | Giới hạn và lỗi đã biết |

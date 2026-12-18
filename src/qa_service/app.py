@@ -11,12 +11,13 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 from service_common import install_health, install_request_id, probe, setup_logging
 from service_contracts import AnswerRequest, AnswerResult, ErrorCode, ErrorEvent, RetrieveRequest, RetrieveResult
 
 from .llm import LLMClient, LLMGate
+from .metrics import Metrics
 from .pipeline import AnswerPipeline, QAFailure
 from .prompts import TokenCounter
 from .retrieval import Retriever
@@ -48,6 +49,7 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
     work_slot = asyncio.Semaphore(1)  # một truy vấn một lúc: embed CPU và rerank GPU không tranh nhau
     gate = LLMGate(settings.max_waiting)
     count = TokenCounter(settings.llm_tokenizer)
+    metrics = Metrics()
 
     async def get_retriever() -> Retriever:
         if state["retriever"] is None:
@@ -69,7 +71,7 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
         app.state.pipeline = AnswerPipeline(settings, get_retriever=get_retriever, retrieve_slot=work_slot,
                                             llm=LLMClient(client, settings.llm_url, settings.llm_model,
                                                           timeout=settings.llm_timeout),
-                                            gate=gate, count=count, logger=logger)
+                                            gate=gate, count=count, logger=logger, metrics=metrics)
         preload = asyncio.create_task(get_retriever())
         preload.add_done_callback(lambda t: t.cancelled() or t.exception())  # lỗi đã ghi vào state
         try:
@@ -99,6 +101,16 @@ def create_app(settings: Settings, *, http: httpx.AsyncClient | None = None, ret
         return result
 
     install_health(app, SERVICE, checks, required=("qdrant", "models", "collection"))
+
+    @app.get("/metrics", response_class=PlainTextResponse, include_in_schema=False)
+    async def metrics_text():
+        """Prometheus 0.0.4: câu hỏi theo status, lỗi theo code, độ trễ trả lời và LLM, hàng đợi LLM.
+        qa_ready chỉ xét model đã nạp và Qdrant trả lời (không kiểm collection để scrape nhẹ)."""
+        qdrant = await probe(app.state.http, f"{settings.qdrant_url}/readyz")
+        loaded = state["retriever"] is not None
+        return PlainTextResponse(metrics.render(ready=loaded and qdrant["ok"], models_loaded=loaded,
+                                                llm_waiting=gate.waiting, llm_running=gate.running),
+                                 media_type="text/plain; version=0.0.4")
 
     @app.post("/v1/retrieve", response_model=RetrieveResult)
     async def retrieve(body: RetrieveRequest):

@@ -1,0 +1,31 @@
+# Service 2: qa (BGE-M3 trên CPU, reranker trên GPU, gọi LLM ở QA_LLM_URL). Không ghi dữ liệu.
+# User ocr phải đọc được QA_LLM_TOKENIZER (mặc định /data/llm/models/Qwen3.5-4B) và có quyền GPU.
+[Unit]
+Description=ocr-rag-2-chat: qa (retrieve, rerank, answer with LLM)
+After=network.target ocr-rag-2-chat-qdrant.service
+Wants=ocr-rag-2-chat-qdrant.service
+PartOf=ocr-rag-2-chat.target
+
+[Service]
+Type=simple
+User=ocr
+Group=ocr
+WorkingDirectory=/opt/ocr-rag-2-chat
+Environment=OCR_ENGINE_BUNDLE=/opt/ocr-rag-2-chat HOME=/var/lib/ocr-rag-2-chat/qa PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/ocr-rag-2-chat/qa.env
+ExecStart=/opt/ocr-rag-2-chat/.venv/bin/python -m qa_service.serve --host 127.0.0.1 --port 8782
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Chỉ làm HOME (cache của thư viện); qa không có dữ liệu riêng.
+StateDirectory=ocr-rag-2-chat ocr-rag-2-chat/qa
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=ocr-rag-2-chat.target

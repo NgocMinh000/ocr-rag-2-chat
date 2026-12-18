@@ -1,9 +1,13 @@
 # Kiến trúc
 
-## Phạm vi
+Hệ thống gồm Service 1 (OCR + index, tài liệu này), Service 2 qa (truy hồi, rerank, trả lời bằng LLM), Service 3
+chat và mini_backend tạm thay backend lớn. Kiến trúc cả bộ, hợp đồng API giữa các service và kế hoạch:
+[SERVICES.md](SERVICES.md); vận hành: [OPERATIONS.md](OPERATIONS.md).
+
+## Phạm vi (Service 1)
 
 Một service chạy trên một máy GPU, nhận tài liệu và trả văn bản OCR có cấu trúc, chia chunk, embedding
-bằng BGE-M3 và lưu vào Qdrant để tìm kiếm. Chat (LLM) là bước sau, chưa có trong repo.
+bằng BGE-M3 và lưu vào Qdrant. Tìm kiếm cho chat do qa đảm nhận (chạy Service 1 với `--search off`).
 
 - Nhận nguyên tài liệu, gọi `do_parse` của MinerU một lần; MinerU tự chia window/batch, giữ thứ tự trang,
   xử lý bảng, công thức. Không có hàng đợi theo trang bên ngoài.

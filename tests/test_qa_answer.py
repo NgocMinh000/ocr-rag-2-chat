@@ -203,3 +203,23 @@ def test_soft_refusal_and_rewrite_citations(tmp_path, store):  # noqa: F811
         body = c.post("/v1/answer", json={"question": "Thủ đô của Pháp là gì?"}).json()
     assert body["status"] == "insufficient_evidence" and body["answer"].startswith("Tài liệu không nêu")
     assert [x["n"] for x in body["citations"]] == [1]
+
+
+def test_metrics(tmp_path, store):  # noqa: F811
+    llm = FakeLLM("Hà Nội [1].", httpx.ReadTimeout("slow"), RuntimeError("bug"))
+    with client_for(tmp_path, store, llm) as c:
+        c.post("/v1/answer", json={"question": "Thủ đô của Việt Nam là gì?"})
+        c.post("/v1/answer", json={"question": "Xin chào"})
+        c.post("/v1/answer", json={"question": "Thủ đô của Việt Nam là gì?"})       # llm_timeout
+        c.post("/v1/answer", json={"question": "Thủ đô của Việt Nam là gì?"}, headers={"Accept": "text/event-stream"})
+        response = c.get("/metrics")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain; version=0.0.4")
+    lines = set(response.text.splitlines())
+    expected = {'qa_answers_total{status="answered"} 1', 'qa_answers_total{status="chitchat"} 1',
+                'qa_answers_total{status="clarify"} 0', 'qa_errors_total{code="llm_timeout"} 1',
+                'qa_errors_total{code="internal"} 1', 'qa_llm_failures_total{code="llm_timeout"} 1',
+                'qa_llm_tokens_total{kind="completion"} 10', 'qa_answer_seconds_count 2',
+                'qa_answer_seconds_bucket{le="+Inf"} 2', 'qa_llm_seconds_count{purpose="answer"} 1',
+                'qa_llm_seconds_count{purpose="rewrite"} 0', 'qa_models_loaded 1', 'qa_llm_waiting 0', 'qa_llm_running 0'}
+    assert expected <= lines, expected - lines
+    assert not any("Thủ đô" in line for line in lines)  # không lộ nội dung câu hỏi

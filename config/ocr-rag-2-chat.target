@@ -1,0 +1,9 @@
+# Cả bộ ocr-rag-2-chat: Qdrant → ocr (Service 1) → qa → backend → chat (docs/OPERATIONS.md).
+#   systemctl enable --now ocr-rag-2-chat.target      bật và chạy cả bộ, tự lên khi khởi động máy
+#   systemctl restart ocr-rag-2-chat.target           khởi động lại cả bộ (PartOf ở từng service)
+[Unit]
+Description=ocr-rag-2-chat: OCR, hỏi đáp tài liệu và chat
+Wants=ocr-rag-2-chat-qdrant.service ocr-rag-2-chat.service ocr-rag-2-chat-qa.service ocr-rag-2-chat-backend.service ocr-rag-2-chat-chat.service
+
+[Install]
+WantedBy=multi-user.target

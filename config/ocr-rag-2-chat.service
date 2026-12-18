@@ -1,14 +1,20 @@
+# Service 1: OCR (MinerU + VietOCR) + index vào Qdrant, worker GPU thường trực. Đọc file upload ở
+# /var/lib/ocr-rag-2-chat/files (do mini_backend ghi); tìm kiếm thuộc về qa nên tắt ở đây (--search off).
 [Unit]
 Description=ocr-rag-2-chat: OCR API (MinerU + VietOCR) and resident GPU worker
-After=network.target
+After=network.target ocr-rag-2-chat-qdrant.service
+Wants=ocr-rag-2-chat-qdrant.service
+PartOf=ocr-rag-2-chat.target
 
 [Service]
 Type=simple
 User=ocr
 Group=ocr
 WorkingDirectory=/opt/ocr-rag-2-chat
+Environment=OCR_ENGINE_BUNDLE=/opt/ocr-rag-2-chat OCR_ENGINE_DATA=/var/lib/ocr-rag-2-chat/engine-data
 EnvironmentFile=/etc/ocr-rag-2-chat/engine.env
-ExecStart=/opt/ocr-rag-2-chat/.venv/bin/mineru-vietocr-serve --host 127.0.0.1 --port 8780
+ExecStart=/opt/ocr-rag-2-chat/.venv/bin/python -m mineru_vietocr_engine.serve --host 127.0.0.1 --port 8780 \
+    --server-files /var/lib/ocr-rag-2-chat/files --search off
 Restart=on-failure
 RestartSec=5
 KillMode=control-group
@@ -17,8 +23,9 @@ UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/ocr-rag-2-chat
-Environment=HOME=/var/lib/ocr-rag-2-chat
+StateDirectory=ocr-rag-2-chat ocr-rag-2-chat/engine-data ocr-rag-2-chat/files
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/ocr-rag-2-chat PYTHONDONTWRITEBYTECODE=1
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=ocr-rag-2-chat.target

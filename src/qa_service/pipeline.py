@@ -12,6 +12,7 @@ from service_contracts import (AnswerRequest, AnswerResult, AnswerStatus, ErrorC
 
 from . import analyze, citations, prompts
 from .llm import LLMClient, LLMError, LLMGate, LLMReply
+from .metrics import Metrics
 from .settings import Settings
 
 INSUFFICIENT = ("Mình không tìm thấy thông tin đủ tin cậy trong các tài liệu hiện có để trả lời câu hỏi này. "
@@ -35,11 +36,13 @@ def _event(name: str, model) -> Event:
 
 class AnswerPipeline:
     def __init__(self, settings: Settings, *, get_retriever: Callable[[], Awaitable[Any]], retrieve_slot: asyncio.Semaphore,
-                 llm: LLMClient, gate: LLMGate, count: Callable[[str], int], logger: logging.Logger):
+                 llm: LLMClient, gate: LLMGate, count: Callable[[str], int], logger: logging.Logger,
+                 metrics: Metrics | None = None):
         self.settings, self.get_retriever, self.retrieve_slot = settings, get_retriever, retrieve_slot
         self.llm, self.gate, self.count, self.logger = llm, gate, count, logger
+        self.metrics = metrics or Metrics()
 
-    async def _llm(self, messages, *, max_tokens: int, timeout: float | None = None,
+    async def _llm(self, messages, *, purpose: str, max_tokens: int, timeout: float | None = None,
                    start: Stage | None = None) -> AsyncIterator[Event]:
         """Xếp hàng rồi gọi LLM. Phát stage=queued khi phải chờ, stage=`start` khi tới lượt; sự kiện cuối là
         ("_reply", {"reply": LLMReply, "queue_ms": …}). Người gọi bỏ dở (client ngắt) vẫn trả lại chỗ trong hàng."""
@@ -55,10 +58,28 @@ class AnswerPipeline:
             queue_ms = (time.monotonic() - waited) * 1000
             if start is not None:
                 yield _event("stage", StageEvent(stage=start))
-            reply = await self.llm.chat(messages, max_tokens=max_tokens, timeout=timeout)
+            try:
+                reply = await self.llm.chat(messages, max_tokens=max_tokens, timeout=timeout)
+            except LLMError as exc:
+                self.metrics.llm_failed(exc.code)
+                raise
+            self.metrics.llm_call(purpose, reply.seconds)
         yield "_reply", {"reply": reply, "queue_ms": queue_ms}
 
     async def events(self, request: AnswerRequest) -> AsyncIterator[Event]:
+        """Các sự kiện của một câu hỏi; ghi số đo khi kết thúc (done → status, error → code, ngoại lệ → internal)."""
+        try:
+            async for name, data in self._events(request):
+                if name == "done":
+                    self.metrics.answered(data["status"], data["timing_ms"].get("total", 0.0), data.get("llm_usage"))
+                elif name == "error":
+                    self.metrics.failed(data["code"])
+                yield name, data
+        except Exception:
+            self.metrics.failed(ErrorCode.internal.value)
+            raise
+
+    async def _events(self, request: AnswerRequest) -> AsyncIterator[Event]:
         started = time.monotonic()
         settings, timing, usage = self.settings, {}, {}
         debug: dict[str, Any] | None = {} if request.options.debug else None
@@ -87,7 +108,8 @@ class AnswerPipeline:
             yield _event("stage", StageEvent(stage=Stage.analyzing))
             try:
                 async for name, data in self._llm(analyze.rewrite_messages(question, request.history),
-                                                  max_tokens=REWRITE_MAX_TOKENS, timeout=REWRITE_TIMEOUT):
+                                                  purpose="rewrite", max_tokens=REWRITE_MAX_TOKENS,
+                                                  timeout=REWRITE_TIMEOUT):
                     if name != "_reply":
                         yield name, data
                         continue
@@ -142,7 +164,8 @@ class AnswerPipeline:
 
         # 5. LLM.
         try:
-            async for name, data in self._llm(prompt.messages, max_tokens=ANSWER_MAX_TOKENS, start=Stage.generating):
+            async for name, data in self._llm(prompt.messages, purpose="answer", max_tokens=ANSWER_MAX_TOKENS,
+                                           start=Stage.generating):
                 if name != "_reply":
                     yield name, data
                     continue

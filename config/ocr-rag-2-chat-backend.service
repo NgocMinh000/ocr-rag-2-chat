@@ -1,0 +1,29 @@
+# mini_backend: nhận upload vào /var/lib/ocr-rag-2-chat/files, gửi Service 1, theo dõi trạng thái (SQLite).
+[Unit]
+Description=ocr-rag-2-chat: mini_backend (documents, upload, OCR job tracking)
+After=network.target ocr-rag-2-chat.service
+Wants=ocr-rag-2-chat.service
+PartOf=ocr-rag-2-chat.target
+
+[Service]
+Type=simple
+User=ocr
+Group=ocr
+WorkingDirectory=/opt/ocr-rag-2-chat
+Environment=OCR_ENGINE_BUNDLE=/opt/ocr-rag-2-chat PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+Environment=BACKEND_DATA=/var/lib/ocr-rag-2-chat/backend BACKEND_FILES=/var/lib/ocr-rag-2-chat/files
+EnvironmentFile=-/etc/ocr-rag-2-chat/backend.env
+ExecStart=/opt/ocr-rag-2-chat/.venv/bin/python -m mini_backend.serve --host 127.0.0.1 --port 8781
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=ocr-rag-2-chat ocr-rag-2-chat/backend ocr-rag-2-chat/files
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=ocr-rag-2-chat.target

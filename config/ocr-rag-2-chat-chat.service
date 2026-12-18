@@ -1,0 +1,29 @@
+# Service 3: chat (UI + phiên hội thoại trong SQLite), gọi qa và proxy /api/documents sang mini_backend.
+[Unit]
+Description=ocr-rag-2-chat: chat UI and conversations
+After=network.target ocr-rag-2-chat-qa.service ocr-rag-2-chat-backend.service
+Wants=ocr-rag-2-chat-qa.service ocr-rag-2-chat-backend.service
+PartOf=ocr-rag-2-chat.target
+
+[Service]
+Type=simple
+User=ocr
+Group=ocr
+WorkingDirectory=/opt/ocr-rag-2-chat
+Environment=OCR_ENGINE_BUNDLE=/opt/ocr-rag-2-chat PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+Environment=CHAT_DATA=/var/lib/ocr-rag-2-chat/chat
+EnvironmentFile=-/etc/ocr-rag-2-chat/chat.env
+ExecStart=/opt/ocr-rag-2-chat/.venv/bin/python -m chat_service.serve --host 127.0.0.1 --port 8783
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=ocr-rag-2-chat ocr-rag-2-chat/chat
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=ocr-rag-2-chat.target

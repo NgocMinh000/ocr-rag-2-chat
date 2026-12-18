@@ -1,5 +1,14 @@
 # Changelog
 
+## Vận hành (bước 9) — 2026-12-18
+
+- Unit systemd cho cả bộ trong `config/`: Qdrant, ocr (Service 1), qa, backend, chat và `ocr-rag-2-chat.target`;
+  thứ tự khởi động, `PartOf`, dữ liệu bằng `StateDirectory` dưới `/var/lib/ocr-rag-2-chat`. Unit Service 1 chạy
+  `python -m`, `--server-files …/files --search off`; `engine.env.example`: `OCR_ENGINE_DATA=…/engine-data`.
+- qa: `GET /metrics` (Prometheus) — câu hỏi theo status, lỗi theo code, token, histogram thời gian câu hỏi và LLM,
+  hàng đợi LLM.
+- `docs/OPERATIONS.md`: cài cả bộ, log có request id, bảng số đo; README và ARCHITECTURE cập nhật theo 3 service.
+
 ## Đánh giá hỏi đáp và smoke đầu-cuối (bước 8) — 2026-12-18
 
 - `tools/eval/eval_qa.py`: đánh giá `/v1/answer` trên bộ 53 câu (có đáp án, nối tiếp, ngoài phạm vi, suýt trúng),

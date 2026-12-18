@@ -77,6 +77,10 @@ class LLMGate:
     def waiting(self) -> int:
         return self._waiting
 
+    @property
+    def running(self) -> bool:
+        return self._lock.locked()
+
     def reserve(self) -> int:
         """Số lời gọi đứng trước (đang chạy + đang chờ). Quá max_waiting người chờ thì Busy."""
         ahead = self._waiting + (1 if self._lock.locked() else 0)

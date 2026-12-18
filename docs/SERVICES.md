@@ -252,7 +252,7 @@ luôn 200, lỗi đến bằng sự kiện `error`.
 `{"results": [Source…], "took_ms": …}`. Không gọi LLM; dùng cho debug và đánh giá.
 
 `GET /health/live`, `/health/ready` (ready khi Qdrant trả lời và embedder đã nạp; LLM không sẵn sàng chỉ báo
-trong `details`, vì `/v1/retrieve` vẫn chạy được).
+trong `details`, vì `/v1/retrieve` vẫn chạy được). `GET /metrics`: số đo Prometheus ([OPERATIONS.md](OPERATIONS.md#số-đo)).
 
 ### 5.3 Service 3: chat (:8783)
 
@@ -389,7 +389,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 6 | mini_backend | 2, 3 | xong |
 | 7 | chat service + UI | 5, 6 | xong |
 | 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | xong |
-| 9 | Vận hành: systemd, log, tài liệu | 8 | nhỏ |
+| 9 | Vận hành: systemd, log, tài liệu | 8 | xong (chưa cài lên máy) |
 
 ### Bước 2: nền chung (xong 18/12/2026)
 
@@ -582,14 +582,28 @@ từ chối 10/10 câu ngoài phạm vi và suýt trúng; 0 bịa; tổng p50 2.
 
 Lỗi còn lại: so sánh số lớn (mô hình 4B), thông tin bị tách chunk do thứ tự đọc OCR, tài liệu tự mâu thuẫn.
 
-### Bước 9: vận hành
+### Bước 9: vận hành (xong 18/12/2026, trừ cài lên máy)
 
-Việc: unit systemd cho backend, qa, chat (mẫu `config/ocr-rag-2-chat.service`, cùng `UMask`, `ProtectSystem`);
-thứ tự khởi động (Qdrant → Service 1 → qa → backend → chat); log có `X-Request-ID`; `/metrics` đơn giản cho qa
-(số câu hỏi theo `status`, độ trễ LLM); cập nhật README (bảng trạng thái, bắt đầu nhanh), `docs/OPERATIONS.md`,
-`docs/ARCHITECTURE.md` (trỏ về tài liệu này).
+Đã làm:
+1. Unit systemd trong `config/`: `ocr-rag-2-chat-qdrant`, `ocr-rag-2-chat` (Service 1, nay chạy
+   `python -m … --server-files /var/lib/ocr-rag-2-chat/files --search off`), `-qa`, `-backend`, `-chat` và
+   `ocr-rag-2-chat.target`. Cùng `UMask=0077`, `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`; dữ liệu
+   bằng `StateDirectory=` dưới `/var/lib/ocr-rag-2-chat` (cùng bố cục `var/` của repo; `engine.env.example` đổi
+   `OCR_ENGINE_DATA` sang `…/engine-data`). Thứ tự `After=`, `PartOf=` target.
+2. Log có `X-Request-ID`: đã có từ bước 2 (`service_common`); kiểm lại trên journald, một câu hỏi có cùng id ở
+   chat và qa.
+3. `GET /metrics` của qa (`qa_service/metrics.py`): câu hỏi theo `status`, lỗi theo `code`, lỗi LLM, token,
+   histogram thời gian câu hỏi và lời gọi LLM (`rewrite`/`answer`), hàng đợi LLM. Không nhãn nào chứa nội dung.
+4. `docs/OPERATIONS.md` (cả bộ, cài, log, số đo), `docs/ARCHITECTURE.md` trỏ về tài liệu này, README.
 
-Xong khi: khởi động lại máy, cả bộ tự lên; `bin/smoke-chat.sh` qua.
+Kiểm tra: `systemd-analyze verify` các unit; chạy thật bằng systemd của user (bản sao unit, đường dẫn trỏ về repo,
+bỏ `User=`/`StateDirectory=`, không có unit Qdrant vì Qdrant của repo đang chạy): `systemctl --user start
+ocr-rag-2-chat.target` → 4 service lên đúng thứ tự → `bin/smoke-chat.sh` OK 24.6 s → `/metrics` đúng →
+`systemctl --user stop ocr-rag-2-chat.target` dừng cả bộ. Lúc thử, unit Qdrant chạy nhầm trên cùng thư mục dữ
+liệu và bị khóa WAL chặn ngay khi nạp; dữ liệu không đổi (đã ghi cảnh báo trong OPERATIONS.md).
+
+Chưa làm: cài lên máy (`/opt`, user `ocr`, `/etc/systemd/system`) và thử khởi động lại máy; cần root và quyết định
+của chủ máy (máy dùng chung với LLM `:8090` và các service khác).
 
 ## 9. Việc để sau giai đoạn demo
 

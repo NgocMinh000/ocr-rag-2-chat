@@ -1,0 +1,25 @@
+[Unit]
+Description=ocr-rag-2-chat: Qdrant (127.0.0.1:6333, config/qdrant.yaml)
+After=network.target
+PartOf=ocr-rag-2-chat.target
+
+[Service]
+Type=simple
+User=ocr
+Group=ocr
+WorkingDirectory=/var/lib/ocr-rag-2-chat
+Environment=QDRANT_DATA=/var/lib/ocr-rag-2-chat/qdrant
+ExecStart=/opt/ocr-rag-2-chat/bin/qdrant.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=ocr-rag-2-chat ocr-rag-2-chat/qdrant
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=ocr-rag-2-chat.target
