@@ -443,7 +443,7 @@ def test_store_migrates_v1_database(settings):
     assert store.get("a")["auto_rotate"] is None and store.get("a")["dewarp"] is None
     Store(settings.data)  # idempotent
     with store.connect() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_parse_switch_and_env(monkeypatch, tmp_path):

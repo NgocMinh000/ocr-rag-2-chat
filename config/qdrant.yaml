@@ -1,0 +1,11 @@
+# Qdrant cho ocr-rag-2-chat: chỉ lắng nghe localhost (không xác thực), dữ liệu trong var/qdrant (bin/qdrant.sh đặt
+# đường dẫn tuyệt đối qua biến QDRANT__STORAGE__*). Không gửi telemetry.
+log_level: INFO
+telemetry_disabled: true
+service:
+  host: 127.0.0.1
+  http_port: 6333
+  grpc_port: null
+  enable_cors: false
+storage:
+  on_disk_payload: true

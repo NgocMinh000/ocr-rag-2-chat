@@ -5,15 +5,16 @@ tìm kiếm ngữ nghĩa (RAG) cho chat. Chạy độc lập trên một máy GP
 và một web để kiểm tra kết quả.
 
 ```text
-tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk (ocr-chunk-v2) ─► [embedding → vector store → chat]
-            src/mineru, src/mineru_vietocr_engine    src/ocr_chunking                   chưa làm
+tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─► BGE-M3 dense+sparse ─► Qdrant ─► [chat]
+            src/mineru, src/mineru_vietocr_engine    src/ocr_chunking    src/ocr_index                chưa làm
 ```
 
 | Bước | Trạng thái |
 |---|---|
 | OCR: tự xoay trang, nắn phẳng ảnh cong, layout, bảng, công thức, VietOCR | Chạy được (CLI, API, web) |
 | Chuẩn hóa văn bản và chunk theo token BGE-M3 | Chạy được (CLI, endpoint của web, tab Chunk) |
-| Embedding, lưu vector (Qdrant), truy vấn cho chat | Chưa làm |
+| Embedding BGE-M3 (dense + sparse), lưu Qdrant, tìm kiếm hybrid | Chạy được (tự index sau OCR, `POST /v1/search`, ô tìm trên web) |
+| Chat (LLM trả lời dựa trên kết quả tìm kiếm) | Chưa làm |
 
 ## Cấu trúc thư mục
 
@@ -23,8 +24,9 @@ ocr-rag-2-chat/
 │   ├── mineru/                  MinerU 3.4.0 đã sửa để nhận dạng dòng chữ bằng VietOCR
 │   ├── mineru_vietocr_engine/   Service OCR: CLI, API (FastAPI), GPU worker, hàng đợi SQLite, xoay/nắn trang
 │   ├── ocr_chunking/            Chuẩn hóa output OCR và chia chunk để embedding
+│   ├── ocr_index/               Embedding BGE-M3 (dense + sparse), ghi/tìm trong Qdrant
 │   └── web_demo/                Web kiểm tra (static) + render preview; server phục vụ tại /
-├── bin/          Lệnh vận hành: install, serve, engine (CLI), smoke, tải model phụ
+├── bin/          Lệnh vận hành: install, serve, qdrant, engine (CLI), smoke, tải model phụ
 ├── config/       Mẫu env, unit systemd, ràng buộc phiên bản, SHA-256 model, mẫu fine-tune
 ├── docs/         Tài liệu (xem bảng bên dưới)
 ├── examples/     Ảnh kiểm thử, kết quả chuẩn, Python client
@@ -33,8 +35,8 @@ ocr-rag-2-chat/
 ├── experiments/  Mã thử nghiệm (src/ không dùng tới)
 │
 ├── .venv/        (không có trong git) môi trường Python, tạo bằng bin/install.sh
-├── models/       (không có trong git) model MinerU, VietOCR, xoay trang, nắn phẳng
-├── var/          (không có trong git) dữ liệu chạy của server: job, SQLite, log
+├── models/       (không có trong git) model MinerU, VietOCR, xoay trang, nắn phẳng, BGE-M3
+├── var/          (không có trong git) dữ liệu chạy: job, SQLite, log (engine-data/), vector (qdrant/)
 └── data/         (không có trong git) dữ liệu thử nghiệm: mẫu, ground truth, kết quả đo
 ```
 
@@ -42,6 +44,7 @@ ocr-rag-2-chat/
 
 ```bash
 bin/install.sh                                   # một lần; xem docs/INSTALL.md (cần models/)
+bin/qdrant.sh &                                  # vector store, chỉ nghe 127.0.0.1:6333
 bin/serve.sh --host 127.0.0.1 --port 8765        # API + web, chờ /health/ready trả 200
 bin/engine.sh run --input FILE.pdf --output data/runs/demo/FILE --parse-method ocr   # hoặc CLI một file
 .venv/bin/python -m ocr_chunking data/runs/demo/FILE --out data/runs/demo/chunks     # chunk kết quả CLI
@@ -60,6 +63,7 @@ Không chạy CLI OCR cùng lúc với server trên cùng GPU.
 | [docs/USAGE.md](docs/USAGE.md) | CLI, web, gọi API, định dạng và giới hạn, lỗi thường gặp |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc service và bản đồ mã nguồn |
 | [docs/CHUNKING.md](docs/CHUNKING.md) | Quy tắc chuẩn hóa, chia chunk, schema unit |
+| [docs/RETRIEVAL.md](docs/RETRIEVAL.md) | Embedding BGE-M3, Qdrant, index tự động, tìm kiếm hybrid |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | Cách đo chất lượng/tốc độ và kết quả hiện tại |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Biến môi trường, systemd, mạng, phục hồi |
 | [docs/API.md](docs/API.md), [docs/openapi.json](docs/openapi.json) | Hợp đồng HTTP API |

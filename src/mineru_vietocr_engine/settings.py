@@ -31,11 +31,23 @@ class Settings:
     # Flatten curved page photos after auto-rotate, before OCR (default for jobs without dewarp). CPU/onnxruntime.
     dewarp: bool = True
     dewarp_threads: int = 4
+    # Embed chunks (BGE-M3 dense + sparse) into Qdrant after each completed job (default for jobs without index).
+    index: bool = True
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_collection: str = "ocr_chunks"
+    embed_batch_size: int = 32
+    # Query embedding runs on CPU in the API process so search works while the GPU is busy with OCR.
+    search_threads: int = 4
+
+    def index_config(self):
+        from ocr_index import IndexConfig
+        return IndexConfig(model_dir=Path(os.getenv("OCR_ENGINE_EMBED_MODEL") or self.bundle / "models/bge-m3"),
+                           qdrant_url=self.qdrant_url, collection=self.qdrant_collection, batch_size=self.embed_batch_size)
 
     def __post_init__(self):
         if not self.device.startswith("cuda"):
             raise ValueError("Serving requires an NVIDIA CUDA GPU")
-        for field in ("batch_size", "window_size", "dewarp_threads", "max_pending", "max_bytes", "max_pages", "max_pixels", "job_timeout", "startup_timeout"):
+        for field in ("batch_size", "window_size", "dewarp_threads", "embed_batch_size", "search_threads", "max_pending", "max_bytes", "max_pages", "max_pixels", "job_timeout", "startup_timeout"):
             if getattr(self, field) <= 0:
                 raise ValueError(f"{field} must be positive")
         if not self.allowed_hosts:
@@ -73,6 +85,11 @@ class Settings:
             auto_rotate_min_margin=float(os.getenv("OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN", "0.3")),
             dewarp=parse_switch(os.getenv("OCR_ENGINE_DEWARP", "on"), "OCR_ENGINE_DEWARP"),
             dewarp_threads=int(os.getenv("OCR_ENGINE_DEWARP_THREADS", "4")),
+            index=parse_switch(os.getenv("OCR_ENGINE_INDEX", "on"), "OCR_ENGINE_INDEX"),
+            qdrant_url=os.getenv("OCR_ENGINE_QDRANT_URL", "http://127.0.0.1:6333"),
+            qdrant_collection=os.getenv("OCR_ENGINE_QDRANT_COLLECTION", "ocr_chunks"),
+            embed_batch_size=int(os.getenv("OCR_ENGINE_EMBED_BATCH_SIZE", "32")),
+            search_threads=int(os.getenv("OCR_ENGINE_SEARCH_THREADS", "4")),
         )
 
 

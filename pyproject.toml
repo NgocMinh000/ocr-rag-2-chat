@@ -65,6 +65,7 @@ dependencies = [
     "python-multipart",
     "uvicorn",
     "tokenizers",
+    "qdrant-client>=1.15,<2",
 ]
 
 [project.optional-dependencies]
@@ -151,7 +152,7 @@ version = { attr = "mineru.version.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["mineru*", "mineru_vietocr_engine*", "web_demo*", "ocr_chunking*"]
+include = ["mineru*", "mineru_vietocr_engine*", "web_demo*", "ocr_chunking*", "ocr_index*"]
 namespaces = false
 
 [tool.setuptools.package-data]

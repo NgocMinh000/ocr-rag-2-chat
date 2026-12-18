@@ -9,6 +9,7 @@ Không chạy OCR bằng CLI khi server đang dùng GPU.
 | `eval_gt.py --gt GT --units DIR` | So văn bản thân bài của chunk với ground truth MDPBench: CER, CER bỏ dấu, F1 từ |
 | `make_viewer.py` | Trang HTML đối chiếu ảnh trang, khung chunk, văn bản thô và sau chuẩn hóa (+ CER/F1 nếu có GT) |
 | `profile_ocr.py` | Thời gian từng bước OCR với model đã nạp sẵn (giống GPU worker) |
+| `eval_retrieval.py --queries Q` | Gửi bộ câu hỏi tới `POST /v1/search` của server đang chạy; hit@k, recall@5, MRR@10 cho từng mode |
 
 Ví dụ trên 10 trang mẫu:
 
@@ -70,3 +71,33 @@ Nạp model 16 s, warm-up 59 s (một lần khi khởi động server). Phần l
 Số liệu cũ hơn: tự xoay trang và nắn phẳng ở [design/AUTO_ROTATE.md](design/AUTO_ROTATE.md),
 [design/DEWARP.md](design/DEWARP.md); so sánh VietOCR với recognizer gốc ở
 [design/VIETOCR_INTEGRATION.md](design/VIETOCR_INTEGRATION.md) và [results/](results/).
+
+## Tìm kiếm
+
+Bộ 40 câu hỏi tiếng Việt `data/eval/queries.jsonl` (ngoài git) trên 11 tài liệu mẫu (10 trang VieDoc +
+`ctu_6782.pdf`, 128 chunk): 32 câu diễn đạt lại ý (paraphrase), 8 câu từ khóa. Mỗi câu ghi tài liệu và một
+chuỗi mà chunk đúng phải chứa, nên chấm được cả khi chunk lại đổi `unitId`. Câu do người viết bộ đánh giá soạn
+sau khi đọc các chunk, nên số đo lạc quan hơn câu hỏi thật của người dùng; dùng để so các mode và phát hiện
+hồi quy, không phải ước lượng chất lượng ngoài thực tế.
+
+```bash
+bin/qdrant.sh &
+OCR_ENGINE_DATA=$PWD/data/runs/eval-index/engine-data OCR_ENGINE_QDRANT_COLLECTION=eval_chunks \
+  bin/serve.sh --host 127.0.0.1 --port 8765          # gửi 11 tài liệu, chờ index_state=indexed
+.venv/bin/python tools/eval/eval_retrieval.py --queries data/eval/queries.jsonl --out data/eval/report.json
+```
+
+Kết quả 2026-12-15 (V100, BGE-M3 `5617a9f`, chunk `ocr-chunk-v2`, câu hỏi embed trên CPU):
+
+| Mode | hit@1 | hit@5 | recall@5 | MRR@10 | Trung vị |
+|---|---:|---:|---:|---:|---:|
+| hybrid (RRF) | 0.800 | **1.000** | **1.000** | 0.887 | 204 ms |
+| dense | **0.850** | 0.975 | 0.975 | **0.916** | 195 ms |
+| sparse | 0.775 | 0.900 | 0.887 | 0.838 | 192 ms |
+
+- Hybrid là mode duy nhất không trượt câu nào trong top 5; dense xếp đúng ở hạng 1 nhiều hơn một chút.
+  Mặc định giữ `hybrid`.
+- Sparse trượt các câu diễn đạt khác từ trong tài liệu ("năm yếu tố của ngũ hành", "mười thiên can"); với
+  8 câu từ khóa cả ba mode đều hit@5 = 1.0.
+- Dense trượt q02 (câu hỏi tóm tắt kết quả, chunk "TÓM TẮT" ở hạng 7, hạng 1 là đoạn "Tương quan…" cũng
+  trả lời đúng ý). `vi_academicpaper_17` là một trang của chính bài `ctu_6782`, nên cả hai được chấp nhận.

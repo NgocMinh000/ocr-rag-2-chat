@@ -57,6 +57,11 @@ def _find_tokenizer() -> Path | None:
     env = os.environ.get("NORMALIZE_TOKENIZER")
     if env:
         return Path(env)
+    # models/bge-m3 của repo (bin/fetch-embedding-model.sh), rồi tới cache Hugging Face.
+    for base in filter(None, (os.environ.get("OCR_ENGINE_BUNDLE"), Path(__file__).resolve().parents[2])):
+        local = Path(base) / "models/bge-m3/tokenizer.json"
+        if local.is_file():
+            return local
     roots = [os.environ.get("HF_HUB_CACHE"),
              os.path.join(os.environ["HF_HOME"], "hub") if os.environ.get("HF_HOME") else None,
              os.path.expanduser("~/.cache/huggingface/hub")]
@@ -80,7 +85,7 @@ def load_tokenizer(path: Path | None) -> None:
         print("cảnh báo: thiếu thư viện tokenizers, dùng ước lượng số từ × 1.6", file=sys.stderr)
         return
     _TOKENIZER = Tokenizer.from_file(str(path))
-    TOKEN_COUNTER = f"bge-m3:{path.parent.name[:12]}"
+    TOKEN_COUNTER = f"bge-m3:{hashlib.sha256(path.read_bytes()).hexdigest()[:12]}"  # cùng file → cùng nhãn
     est_tokens.cache_clear()
 
 

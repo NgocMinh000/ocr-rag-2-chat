@@ -54,9 +54,29 @@ Tính năng nắn phẳng ảnh chụp trang cong dùng hai model ONNX chạy tr
 
 License: Apache License 2.0 (cả hai bản phát hành của PaddlePaddle).
 
-## Service dependencies
+## BGE-M3 (embedding)
 
-Lớp dịch vụ khai báo các dependency runtime trong `service/pyproject.toml`, gồm
-FastAPI, aio-pika, asyncpg, redis-py, boto3 và prometheus-client. Các container
-PostgreSQL, RabbitMQ, Redis và MinIO sử dụng image upstream được pin trong
-`deploy/compose.yaml`; license và thông báo của từng image tiếp tục áp dụng.
+Model `BAAI/bge-m3` (Chen và cộng sự, "BGE M3-Embedding: Multi-Lingual, Multi-Functionality,
+Multi-Granularity Text Embeddings Through Self-Knowledge Distillation", 2024), tải lúc cài đặt bằng
+`bin/fetch-embedding-model.sh` vào `models/bge-m3/`, không nằm trong git. Ghim commit Hugging Face
+`5617a9f61b028005a4858fdac845db406aefb181`, SHA-256 từng file trong script. Cách tính dense/sparse trong
+`src/ocr_index/embedder.py` viết lại theo FlagEmbedding (MIT), không chép mã.
+
+Upstream: <https://huggingface.co/BAAI/bge-m3>, <https://github.com/FlagOpen/FlagEmbedding>
+
+License: MIT.
+
+## Qdrant (vector store)
+
+File chạy Qdrant v1.20.3 (`qdrant-x86_64-unknown-linux-musl.tar.gz`, SHA-256
+`3d0dc4b50492afa37fb4657a605211e86c8e4c9ba53f31161f72ed5c60fc24a2`) tải lúc cài đặt bằng `bin/fetch-qdrant.sh`
+vào `.venv/bin/qdrant`, không nằm trong git. Client Python `qdrant-client` cài từ PyPI.
+
+Upstream: <https://github.com/qdrant/qdrant>, <https://github.com/qdrant/qdrant-client>
+
+License: Apache License 2.0.
+
+## Python dependencies
+
+Các thư viện Python (FastAPI, Uvicorn, PyTorch, transformers, tokenizers, qdrant-client, …) cài từ PyPI theo
+`pyproject.toml` và `config/constraints.txt`; license của từng gói tiếp tục áp dụng.

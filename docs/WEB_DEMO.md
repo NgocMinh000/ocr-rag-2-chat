@@ -70,7 +70,14 @@ Thẻ "Chunk để embedding" dưới kết quả: ảnh từng trang có khung 
 Dữ liệu từ `GET /api/jobs/{id}/chunks`, tính từ `content_list.json` lúc xem (cache trong bộ nhớ,
 không ghi vào thư mục kết quả). Thuật toán: `src/ocr_chunking` (policy `ocr-chunk-v2`, xem
 [CHUNKING.md](CHUNKING.md)). Token đếm bằng tokenizer BGE-M3 nếu tìm thấy
-`tokenizer.json` (biến `OCR_ENGINE_CHUNK_TOKENIZER`, hoặc cache HuggingFace dưới `HF_HOME`), không thì ước lượng.
+`tokenizer.json` (`models/bge-m3`, biến `OCR_ENGINE_CHUNK_TOKENIZER`, hoặc cache HuggingFace), không thì ước lượng.
+
+## Tìm kiếm
+
+Ô "Tìm trong tài liệu đã index" ở cột trái gọi `POST /api/search` (10 kết quả; chọn Kết hợp / Ngữ nghĩa /
+Từ khóa). Mỗi kết quả ghi tên file, trang, điểm và đoạn đầu chunk; bấm để mở job và tô chunk đó trong thẻ
+"Chunk để embedding". Dòng thông tin job ghi trạng thái index ("Đã index N chunk", "index lỗi", …).
+Xem [RETRIEVAL.md](RETRIEVAL.md).
 
 ## Kiểm thử
 

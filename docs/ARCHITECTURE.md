@@ -2,8 +2,8 @@
 
 ## Phạm vi
 
-Một service chạy trên một máy GPU, nhận tài liệu và trả văn bản OCR có cấu trúc cùng các chunk sẵn sàng
-để embedding. Phần embedding, lưu vector và chat là bước sau, chưa có trong repo.
+Một service chạy trên một máy GPU, nhận tài liệu và trả văn bản OCR có cấu trúc, chia chunk, embedding
+bằng BGE-M3 và lưu vào Qdrant để tìm kiếm. Chat (LLM) là bước sau, chưa có trong repo.
 
 - Nhận nguyên tài liệu, gọi `do_parse` của MinerU một lần; MinerU tự chia window/batch, giữ thứ tự trang,
   xử lý bảng, công thức. Không có hàng đợi theo trang bên ngoài.
@@ -11,6 +11,7 @@ Một service chạy trên một máy GPU, nhận tài liệu và trả văn b�
 - Không token/đăng nhập; chỉ chạy localhost hoặc mạng nội bộ kiểm soát được.
 - SQLite và đĩa local chỉ để quản lý hàng đợi, phục hồi và kết quả tạm; vòng đời lưu trữ thuộc về bên gọi.
 - Không PostgreSQL/Redis/RabbitMQ/MinIO; không tải URL do bên gọi gửi; không đổi DOCX sang PDF.
+- Vector store là Qdrant chạy bằng file nhị phân của user thường, chỉ nghe 127.0.0.1 (không Docker).
 
 ## Luồng xử lý
 
@@ -26,7 +27,10 @@ MinerU: layout → detector → crop dòng → VietOCR → formatter
     ↓ ghi kết quả atomic + manifest.json
 API: trạng thái, kết quả, artifact
     ↓ GET /api/jobs/{id}/chunks
-ocr_chunking: chuẩn hóa → chia chunk (BGE-M3 token) → units   [→ embedding → vector store → chat: chưa làm]
+ocr_chunking: chuẩn hóa → chia chunk (BGE-M3 token) → units
+    ↓ (GPU worker, ngay sau khi job completed; index=false để bỏ qua)
+ocr_index: BGE-M3 fp16 trên GPU → dense 1024 + sparse → Qdrant (collection ocr_chunks)
+    ↑ POST /v1/search: API embed câu hỏi bằng BGE-M3 trên CPU → Qdrant hybrid (RRF)   [→ chat: chưa làm]
 ```
 
 Supervisor trong API giữ một GPU process; heartbeat 5 s trong worker. Claim/chuyển trạng thái atomic và
@@ -38,6 +42,11 @@ PDFium/Poppler riêng, không dùng GPU.
 
 Chunk được tính khi gọi endpoint (cache trong bộ nhớ 16 kết quả), chỉ đọc thư mục kết quả. CLI
 `python -m ocr_chunking` cho cùng kết quả và ghi thêm file.
+
+Index chạy trong GPU worker, xen giữa các job OCR (index trước, vài trăm ms mỗi tài liệu). Lỗi index
+(Qdrant tắt, thiếu model) không bao giờ làm hỏng job OCR, chỉ ghi `index_state=failed`. Truy vấn chạy trên
+CPU trong API process để tìm kiếm vẫn trả lời khi GPU đang OCR; đây là chỗ duy nhất API import Torch
+(nạp nền lúc khởi động, khoảng 2.2 GB RAM). Chi tiết: [RETRIEVAL.md](RETRIEVAL.md).
 
 ## Bản đồ mã nguồn
 
@@ -53,6 +62,9 @@ Chunk được tính khi gọi endpoint (cache trong bộ nhớ 16 kết quả),
 | `mineru_vietocr_engine/orientation.py` | Phát hiện và xoay trang lệch 90°/180°/270° |
 | `mineru_vietocr_engine/dewarp.py` | Đo độ cong và nắn phẳng ảnh (UVDoc ONNX, CPU) |
 | `ocr_chunking/normalize.py` | Chuẩn hóa văn bản, dựng unit, đếm token; CLI và `chunk_result()` cho server |
+| `ocr_index/embedder.py` | BGE-M3 dense + sparse chỉ bằng transformers (như FlagEmbedding) |
+| `ocr_index/store.py` | Collection Qdrant, ghi/thay point theo tài liệu, tìm dense/sparse/hybrid |
+| `ocr_index/pipeline.py` | Kết quả OCR → chunk → embedding → Qdrant; `search()`; CLI `python -m ocr_index` |
 | `web_demo/static/` | Giao diện web (đối chiếu hai cột, tab Chunk) |
 | `web_demo/preview_runner.py` | Render preview PDF/DOCX/ảnh trong subprocess |
 | `web_demo/crop_recorder.py` | `CropRecorder`: lưu ảnh dòng đưa vào VietOCR khi inspection |
@@ -76,7 +88,9 @@ model đọc từ `models/`, ảnh warm-up từ `examples/`. `bin/serve.sh` và 
 |---|---|
 | `models/mineru-pipeline`, `models/vietocr` | Model chính (SHA-256 trong `config/models.sha256`) |
 | `models/doc_ori`, `models/dewarp` | Model xoay trang, nắn phẳng (tải bằng `bin/fetch-*.sh`) |
+| `models/bge-m3` | Model embedding BGE-M3 (`bin/fetch-embedding-model.sh`) |
 | `var/engine-data/` | `engine.sqlite3`, `jobs/{id}/` (input, kết quả, log), `worker.log`, khóa |
+| `var/qdrant/` | Dữ liệu Qdrant (`storage/`, `snapshots/`); cấu hình ở `config/qdrant.yaml` |
 | `data/` | Mẫu thử và kết quả đo của `tools/eval` (không phải dữ liệu service) |
 
 Input và kết quả job nằm trong `var/engine-data` tới khi người vận hành xử lý; service không tự xóa và không

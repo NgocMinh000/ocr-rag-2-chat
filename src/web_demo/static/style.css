@@ -296,3 +296,14 @@ iframe{display:block;width:100%;height:68vh;min-height:420px;max-height:820px;bo
 .chunk-rules summary{font-weight:600;color:var(--ink)}
 .chunk-rules ul{margin:var(--s-2) 0 0;padding-left:20px}
 @media (max-width:900px){.chunk-body{grid-template-columns:minmax(0,1fr)}.chunk-body>.compare-pane+.compare-pane{border-left:0;border-top:1px solid var(--line)}.chunk-summary{margin-left:0;text-align:left}.card-head:has(.chunk-summary){flex-wrap:wrap}}
+
+/* Tìm kiếm */
+.search-form{display:flex;gap:6px;align-items:center}
+.search-form input{flex:1;min-width:0;height:36px;padding:0 var(--s-2);border:1px solid var(--line-2);border-radius:var(--r-sm);font:inherit;font-size:14px}
+.sidebar .search-form select{width:auto;height:36px;padding-right:28px;font-size:13px}
+.search-results{display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto}
+.search-hit{display:flex;flex-direction:column;gap:4px;text-align:left;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface);font:inherit;color:inherit;cursor:pointer}
+.search-hit:hover,.search-hit:focus-visible{border-color:var(--action)}
+.search-hit-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600}
+.search-hit-head small{font-weight:400;opacity:.7}
+.search-hit-text{font-size:13px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}

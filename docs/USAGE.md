@@ -31,12 +31,14 @@ Quy tắc và schema: [CHUNKING.md](CHUNKING.md).
 ## Server: API + web
 
 ```bash
+bin/qdrant.sh &                                    # vector store (127.0.0.1:6333, dữ liệu ở var/qdrant)
 bin/serve.sh --host 127.0.0.1 --port 8765 [--server-files /thư/mục/tài/liệu]
 curl --fail http://127.0.0.1:8765/health/ready     # 503 khi đang warm-up, 200 khi sẵn sàng (~1 phút)
 ```
 
 Dữ liệu chạy mặc định ở `var/engine-data` (đổi bằng `OCR_ENGINE_DATA`). Dừng bằng Ctrl+C trong terminal
-của server. Web: [WEB_DEMO.md](WEB_DEMO.md).
+của server. Web: [WEB_DEMO.md](WEB_DEMO.md). Qdrant chưa chạy thì OCR vẫn chạy bình thường, chỉ bước index
+báo lỗi trong job (`index_state=failed`); chạy Qdrant rồi gọi index lại.
 
 ## Gọi API
 
@@ -52,11 +54,26 @@ curl --fail -X POST \
 curl --fail http://127.0.0.1:8765/v1/ocr/jobs/JOB_ID            # trạng thái
 curl --fail http://127.0.0.1:8765/v1/ocr/jobs/JOB_ID/result     # kết quả (?include_content=false)
 curl --fail http://127.0.0.1:8765/api/jobs/JOB_ID/chunks        # chunk (endpoint của web, ngoài OpenAPI)
+curl --fail -X POST http://127.0.0.1:8765/v1/search -H 'Content-Type: application/json' \
+  -d '{"query": "giống lúa nào có hàm lượng polyphenol cao nhất", "limit": 5}'   # tìm chunk
 ```
+
+Job xong được tự index vào Qdrant (`index_state`: `pending → indexing → indexed`); thêm `&index=false` khi
+gửi để bỏ qua, `POST /v1/ocr/jobs/JOB_ID/index` để index lại. Chi tiết: [RETRIEVAL.md](RETRIEVAL.md).
 
 Trạng thái: `queued → processing → storing → completed`, hoặc `failed`, `canceled`. Cùng key + cùng file và
 tuỳ chọn trả lại job cũ; khác payload trả 409. Mất phản hồi upload thì gửi lại đúng key đó.
 Chỉ hủy được job `queued`. Đầy đủ: [API.md](API.md), client mẫu: [examples/client.py](../examples/client.py).
+
+## Index và tìm kiếm bằng CLI
+
+```bash
+.venv/bin/python -m ocr_index index data/runs/a-ocr --document-id a      # GPU; ghi vào Qdrant
+.venv/bin/python -m ocr_index search "câu hỏi" --limit 5 [--mode hybrid|dense|sparse]   # CPU
+.venv/bin/python -m ocr_index stats
+```
+
+Không index bằng CLI trên GPU khi server đang chạy.
 
 ## Định dạng và giới hạn
 
@@ -84,3 +101,5 @@ File tối đa 250 MiB, PDF 200 trang, ảnh 80 megapixel; Office ZIP tối đa 
 | Chữ đầu trang bị xám, thiếu trong Markdown | Là header bị loại; xem [KNOWN_ISSUES.md](KNOWN_ISSUES.md) mục 1 |
 | DOCX không có khung/crop | Đúng thiết kế (đọc native) |
 | Chunk có `tokenCounter` = `estimate(...)` | Không tìm thấy tokenizer BGE-M3; xem [INSTALL.md](INSTALL.md) |
+| `index_state=failed`, "Connection refused" | Qdrant chưa chạy: `bin/qdrant.sh`, rồi `POST /v1/ocr/jobs/{id}/index` |
+| `/v1/search` trả 503 | Thiếu `models/bge-m3` hoặc Qdrant không chạy; xem `search.error` trong `/api/health` |

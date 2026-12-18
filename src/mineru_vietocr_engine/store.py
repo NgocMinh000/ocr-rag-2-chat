@@ -30,6 +30,7 @@ class Store:
                     filename TEXT NOT NULL, suffix TEXT NOT NULL, size INTEGER NOT NULL,
                     input_sha256 TEXT NOT NULL, parse_method TEXT NOT NULL, inspection INTEGER NOT NULL,
                     auto_rotate INTEGER, dewarp INTEGER,
+                    index_requested INTEGER, index_state TEXT, index_info TEXT,
                     status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
                     worker_id TEXT, lease_until REAL, result_path TEXT, manifest TEXT,
                     error TEXT, error_code TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,
@@ -48,7 +49,13 @@ class Store:
                 db.execute("ALTER TABLE jobs ADD COLUMN auto_rotate INTEGER")
             if "dewarp" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN dewarp INTEGER")
-            db.execute("PRAGMA user_version=3")
+            # Schema 4: embedding/Qdrant index per job. index_requested NULL = follow the server setting;
+            # index_state NULL (not completed yet) | pending | indexing | indexed | failed | skipped.
+            for name, kind in (("index_requested", "INTEGER"), ("index_state", "TEXT"), ("index_info", "TEXT")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+            db.execute("CREATE INDEX IF NOT EXISTS index_queue ON jobs(index_state,finished_at)")
+            db.execute("PRAGMA user_version=4")
 
     @contextmanager
     def connect(self):
@@ -70,6 +77,8 @@ class Store:
         value["inspection"] = bool(value["inspection"])
         value["auto_rotate"] = None if value.get("auto_rotate") is None else bool(value["auto_rotate"])
         value["dewarp"] = None if value.get("dewarp") is None else bool(value["dewarp"])
+        value["index_requested"] = None if value.get("index_requested") is None else bool(value["index_requested"])
+        value["index_info"] = json.loads(value["index_info"]) if value.get("index_info") else None
         value["manifest"] = json.loads(value["manifest"]) if value["manifest"] else None
         return value
 
@@ -97,7 +106,7 @@ class Store:
             pending = db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','processing','storing')").fetchone()[0]
             if pending >= max_pending:
                 raise Full("Engine queue is full")
-            fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "dewarp")
+            fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "dewarp", "index_requested")
             db.execute("INSERT INTO jobs (" + ",".join(fields) + ",idempotency_key,fingerprint,status,created_at,updated_at) VALUES (" + ",".join("?" for _ in range(len(fields) + 5)) + ")",
                        tuple(job.get(k) for k in fields) + (key, fingerprint, "queued", now, now))
             return self.job(db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()), True
@@ -129,12 +138,15 @@ class Store:
             value["details"] = json.loads(value["details"] or "{}")
             return value
 
-    def finish(self, job_id, worker_id, *, status, manifest=None, result_path=None, code=None, error=None):
+    def finish(self, job_id, worker_id, *, status, manifest=None, result_path=None, code=None, error=None, index_default=False):
+        """index_default: server setting used when the job did not choose; a completed job becomes pending/skipped."""
         now = time.time()
         with self.connect() as db:
-            count = db.execute("UPDATE jobs SET status=?,manifest=?,result_path=?,error_code=?,error=?,finished_at=?,updated_at=?,lease_until=NULL WHERE id=? AND worker_id=? AND status IN ('processing','storing')",
+            count = db.execute("UPDATE jobs SET status=?,manifest=?,result_path=?,error_code=?,error=?,finished_at=?,updated_at=?,lease_until=NULL,"
+                               "index_state=CASE WHEN ?='completed' THEN (CASE WHEN COALESCE(index_requested,?) THEN 'pending' ELSE 'skipped' END) ELSE NULL END,index_info=NULL "
+                               "WHERE id=? AND worker_id=? AND status IN ('processing','storing')",
                                (status, json.dumps(manifest, ensure_ascii=False) if manifest else None, result_path,
-                                code, error, None if status == "queued" else now, now, job_id, worker_id)).rowcount
+                                code, error, None if status == "queued" else now, now, status, int(bool(index_default)), job_id, worker_id)).rowcount
             if count != 1:
                 raise Conflict("Worker no longer owns this job")
 
@@ -173,6 +185,50 @@ class Store:
                             time.time(), time.time() if status == "failed" else None, row["id"]))
                 recovered.append(row["id"])
         return recovered
+
+    def set_index(self, job_id, state, info=None, *, only_from=None):
+        """Đổi index_state; only_from giới hạn trạng thái nguồn (tránh ghi đè yêu cầu index lại mới hơn)."""
+        query = "UPDATE jobs SET index_state=?,index_info=?,updated_at=? WHERE id=? AND status='completed'"
+        params = [state, json.dumps(info, ensure_ascii=False) if info is not None else None, time.time(), job_id]
+        if only_from:
+            query += " AND index_state IN (" + ",".join("?" for _ in only_from) + ")"
+            params += list(only_from)
+        with self.connect() as db:
+            return db.execute(query, params).rowcount == 1
+
+    def request_index(self, job_id):
+        """Yêu cầu (index lại): job đã xong thì vào hàng đợi index; job chưa xong thì index khi hoàn tất."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                return None
+            if row[0] in {"failed", "canceled"}:
+                raise Conflict("Job did not complete; nothing to index")
+            if row[0] == "completed":
+                db.execute("UPDATE jobs SET index_state='pending',updated_at=? WHERE id=? AND index_state IS NOT 'indexing'", (time.time(), job_id))
+            else:
+                db.execute("UPDATE jobs SET index_requested=1,updated_at=? WHERE id=?", (time.time(), job_id))
+            return self.job(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    def claim_index(self):
+        """Job đã xong đang chờ index (yêu cầu index lại, hoặc lần trước bị ngắt), cũ nhất trước."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT id FROM jobs WHERE status='completed' AND index_state='pending' ORDER BY finished_at LIMIT 1").fetchone()
+            if row is None:
+                return None
+            db.execute("UPDATE jobs SET index_state='indexing',updated_at=? WHERE id=?", (time.time(), row[0]))
+            return self.job(db.execute("SELECT * FROM jobs WHERE id=?", (row[0],)).fetchone())
+
+    def recover_index(self):
+        """Worker mới khởi động: các job đang 'indexing' của worker cũ quay lại hàng đợi."""
+        with self.connect() as db:
+            return db.execute("UPDATE jobs SET index_state='pending',updated_at=? WHERE index_state='indexing'", (time.time(),)).rowcount
+
+    def index_counts(self):
+        with self.connect() as db:
+            return {row[0]: row[1] for row in db.execute("SELECT index_state,count(*) FROM jobs WHERE index_state IS NOT NULL GROUP BY index_state")}
 
     def running(self):
         with self.connect() as db:

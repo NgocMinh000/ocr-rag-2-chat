@@ -45,6 +45,7 @@ async function refreshJob(){if(!selectedJob)return;const id=selectedJob;const jo
   const m=job.manifest;const processor=m?.processor==='office_native'?'Office native':m?.processor==='mineru_pipeline'?'MinerU pipeline · VietOCR':job.suffix==='.docx'?'Office native':'MinerU pipeline';
   const turn=orientationNote(m);
   $('job-info').textContent=`${size(job.size)} · ${processor} · ${job.suffix==='.docx'?'Trích xuất DOCX':job.parse_method==='ocr'?'Ép OCR':'Tự động'}${turn.label}${m?` · ${m.duration_seconds}s`:''}`;
+  $('job-info').textContent+=indexNote(job);
   $('job-orientation').textContent=turn.warning;
   $('job-error').classList.toggle('hidden',!job.error);$('job-error').textContent=job.error||'';$('downloads').replaceChildren();$('artifacts').replaceChildren();
   if(m){link('document.md','Markdown',$('downloads'));link('content_list.json','Content JSON',$('downloads'));link('manifest.json','manifest.json',$('artifacts'));for(const name of Object.keys(m.artifacts)){if(!['document.md','content_list.json'].includes(name)&&!name.startsWith('inspection/'))link(name,name.startsWith('corrected.')?`Bản đã chỉnh sửa (${name})`:name,$('artifacts'));}}
@@ -243,6 +244,7 @@ function renderChunks(){
     pageWrap.append(fig);
   }
   renderChunkList();
+  if(pendingUnit){const i=d.units.findIndex(u=>u.unitId===pendingUnit);pendingUnit=null;if(i>=0)showChunk(i);}
 }
 function renderChunkList(){
   const d=chunkData;if(!d)return;const mode=$('chunk-filter').value,page=Number($('chunk-page').value);
@@ -280,3 +282,28 @@ $('chunk-list').addEventListener('click',e=>{const c=e.target.closest('.chunk');
 $('chunk-list').addEventListener('keydown',e=>{const c=e.target.closest('.chunk');if(c&&(e.key==='Enter'||e.key===' ')){e.preventDefault();pickChunk(Number(c.dataset.i),'page');}});
 $('chunk-page').onchange=()=>{const fig=$('chunk-pages').querySelector(`[data-page="${$('chunk-page').value}"]`);if(fig){const v=$('chunk-pages');v.scrollTop+=fig.getBoundingClientRect().top-v.getBoundingClientRect().top-24;}if($('chunk-filter').value==='page')renderChunkList();};
 $('chunk-filter').onchange=renderChunkList;
+
+// Tìm kiếm: POST /api/search (BGE-M3 dense + sparse trong Qdrant). Nhấn kết quả mở job và tô chunk đó.
+let pendingUnit=null;
+const indexStates={pending:'chờ index',indexing:'đang index',failed:'index lỗi',skipped:'không index'};
+function indexNote(job){const s=job.index_state;if(!s)return '';if(s==='indexed')return ` · Đã index ${job.index_info?.points??''} chunk`;return ` · ${indexStates[s]||s}${s==='failed'&&job.index_info?.error?` (${job.index_info.error.slice(0,120)})`:''}`;}
+function showChunk(i){$('chunk-filter').value='all';renderChunkList();pickChunk(i,'page');pickChunk(i,'list');$('chunk-card').scrollIntoView({behavior:'smooth',block:'start'});}
+async function openHit(hit){
+  if(hit.job_id===selectedJob&&chunkData){const i=chunkData.units.findIndex(u=>u.unitId===hit.unit_id);if(i>=0){showChunk(i);return;}}
+  pendingUnit=hit.unit_id;await selectJob(hit.job_id);
+}
+$('search-form').addEventListener('submit',async e=>{
+  e.preventDefault();const query=$('search-query').value.trim();if(!query)return;
+  const list=$('search-results');$('search-status').textContent='Đang tìm…';list.replaceChildren();
+  try{
+    const r=await (await api('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,limit:10,mode:$('search-mode').value})})).json();
+    $('search-status').textContent=r.results.length?`${r.results.length} kết quả · ${Math.round(r.took_ms)} ms`:'Không có kết quả. Tài liệu cần được index (tự động sau khi OCR xong).';
+    for(const hit of r.results){
+      const b=document.createElement('button');b.type='button';b.className='search-hit';
+      const head=document.createElement('span');head.className='search-hit-head';head.textContent=`${hit.filename} · trang ${hit.page+1}`;
+      const score=document.createElement('small');score.textContent=hit.score.toFixed(3);head.append(score);
+      const text=document.createElement('span');text.className='search-hit-text';text.textContent=hit.text.length>220?hit.text.slice(0,220)+'…':hit.text;
+      b.append(head,text);b.onclick=()=>openHit(hit).catch(err=>{$('search-status').textContent=err.message;});list.append(b);
+    }
+  }catch(err){$('search-status').textContent=`Không tìm được: ${err.message}`;}
+});

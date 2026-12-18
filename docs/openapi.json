@@ -184,6 +184,24 @@
             "description": "Flatten curved page photos (images only, after auto-rotate) before OCR; omit to follow the server setting"
           },
           {
+            "name": "index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Embed the chunks into the vector index (Qdrant) after OCR; omit to follow the server setting",
+              "title": "Index"
+            },
+            "description": "Embed the chunks into the vector index (Qdrant) after OCR; omit to follow the server setting"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -279,6 +297,81 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ocr/jobs/{job_id}/index": {
+      "post": {
+        "summary": "Reindex",
+        "description": "Index (lại) chunk của job vào Qdrant; job chưa xong thì index ngay khi hoàn tất.",
+        "operationId": "reindex_v1_ocr_jobs__job_id__index_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/search": {
+      "post": {
+        "summary": "Search",
+        "description": "Tìm chunk liên quan (BGE-M3 dense + sparse, gộp RRF) trong các tài liệu đã index.",
+        "operationId": "search_v1_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -474,6 +567,49 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "SearchRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 10
+          },
+          "mode": {
+            "type": "string",
+            "pattern": "^(hybrid|dense|sparse)$",
+            "title": "Mode",
+            "default": "hybrid"
+          },
+          "document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "SearchRequest"
       },
       "ValidationError": {
         "properties": {

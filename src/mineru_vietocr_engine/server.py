@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -43,13 +44,41 @@ async def stop_process(process):
         await process.wait()
 
 
-def create_app(settings: Settings, *, supervise=True):
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    limit: int = Field(10, ge=1, le=50)
+    mode: str = Field("hybrid", pattern="^(hybrid|dense|sparse)$")
+    document_ids: list[str] | None = Field(None, max_length=100)
+
+
+def create_app(settings: Settings, *, supervise=True, searcher=None):
+    """searcher: (embedder, chunk_store) dùng sẵn (test); mặc định nạp BGE-M3 trên CPU khi cần."""
     store = Store(settings.data)
     jobs_root = settings.data / "jobs"
     jobs_root.mkdir(mode=0o700, exist_ok=True)
     upload_slots: set[str] = set()
     preview_lock = asyncio.Lock()
     supervisor_state = {"status": "starting"}
+    search_state = {"backend": searcher, "error": None}
+    search_lock = asyncio.Lock()
+    search_slot = asyncio.Semaphore(1)  # một truy vấn CPU một lúc, tránh tranh luồng
+
+    def load_searcher():
+        # CPU trong API process: tìm kiếm vẫn chạy khi GPU đang OCR; torch chỉ được import ở đây.
+        config = settings.index_config()
+        return config.embedder("cpu", threads=settings.search_threads), config.store()
+
+    async def get_searcher():
+        if search_state["backend"] is None:
+            async with search_lock:
+                if search_state["backend"] is None:
+                    try:
+                        search_state["backend"] = await asyncio.to_thread(load_searcher)
+                        search_state["error"] = None
+                    except Exception as exc:
+                        search_state["error"] = f"{type(exc).__name__}: {exc}"[:500]
+                        raise HTTPException(503, f"Search unavailable: {search_state['error']}")
+        return search_state["backend"]
 
     async def supervisor():
         process = None
@@ -67,6 +96,10 @@ def create_app(settings: Settings, *, supervise=True):
                                "OCR_ENGINE_AUTO_ROTATE_MIN_MARGIN": str(settings.auto_rotate_min_margin),
                                "OCR_ENGINE_DEWARP": "on" if settings.dewarp else "off",
                                "OCR_ENGINE_DEWARP_THREADS": str(settings.dewarp_threads),
+                               "OCR_ENGINE_INDEX": "on" if settings.index else "off",
+                               "OCR_ENGINE_QDRANT_URL": settings.qdrant_url,
+                               "OCR_ENGINE_QDRANT_COLLECTION": settings.qdrant_collection,
+                               "OCR_ENGINE_EMBED_BATCH_SIZE": str(settings.embed_batch_size),
                                "OCR_ENGINE_ALLOWED_HOSTS": ",".join(settings.allowed_hosts),
                                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
                 with (settings.data / "worker.log").open("ab") as log:
@@ -116,6 +149,9 @@ def create_app(settings: Settings, *, supervise=True):
                 fcntl.flock(gpu_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             store.recover()
             task = asyncio.create_task(supervisor())
+            if settings.index:
+                preload = asyncio.create_task(get_searcher())
+                preload.add_done_callback(lambda t: t.cancelled() or t.exception())  # lỗi đã ghi vào search_state
             yield
         finally:
             if task:
@@ -159,7 +195,7 @@ def create_app(settings: Settings, *, supervise=True):
 
     def public(job, manifest=True):
         fields = ("id", "document_id", "filename", "suffix", "size", "input_sha256", "parse_method", "inspection", "auto_rotate", "dewarp", "status", "attempt",
-                  "error", "error_code", "created_at", "updated_at", "started_at", "finished_at")
+                  "index_requested", "index_state", "index_info", "error", "error_code", "created_at", "updated_at", "started_at", "finished_at")
         result = {key: job[key] for key in fields}
         result["job_id"] = job["id"]
         result["status_url"] = f"/v1/ocr/jobs/{job['id']}"
@@ -182,7 +218,9 @@ def create_app(settings: Settings, *, supervise=True):
         status = "ready" if worker["status"] == "ready" and fresh else "unavailable" if worker["status"] == "unavailable" else "checking"
         counts = store.counts()
         return {**worker["details"], "status": status, "max_bytes": settings.max_bytes,
-                "pending": sum(counts.get(s, 0) for s in ("queued", "processing", "storing"))}
+                "pending": sum(counts.get(s, 0) for s in ("queued", "processing", "storing")),
+                "search": {"enabled": settings.index, "loaded": search_state["backend"] is not None,
+                           "error": search_state["error"], "jobs": store.index_counts()}}
 
     @app.get("/health/live")
     async def live():
@@ -212,8 +250,9 @@ def create_app(settings: Settings, *, supervise=True):
     @app.post("/api/jobs", status_code=202, include_in_schema=False)
     async def submit(request: Request, filename: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
                      auto_rotate: bool | None = Query(None, description="Detect and fix pages turned 90/180/270 degrees before OCR; omit to follow the server setting"),
-                     dewarp: bool | None = Query(None, description="Flatten curved page photos (images only, after auto-rotate) before OCR; omit to follow the server setting")):
-        return await accept_job(request, filename, document_id, parse_method, inspection, request.stream(), auto_rotate, dewarp)
+                     dewarp: bool | None = Query(None, description="Flatten curved page photos (images only, after auto-rotate) before OCR; omit to follow the server setting"),
+                     index: bool | None = Query(None, description="Embed the chunks into the vector index (Qdrant) after OCR; omit to follow the server setting")):
+        return await accept_job(request, filename, document_id, parse_method, inspection, request.stream(), auto_rotate, dewarp, index)
 
     def server_path(raw: str, *, kind: str):
         """Resolve a user-supplied server path; it must stay inside a configured root."""
@@ -273,7 +312,7 @@ def create_app(settings: Settings, *, supervise=True):
 
     @app.post("/api/jobs/from-server", status_code=202, include_in_schema=False)
     async def submit_server_file(request: Request, path: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
-                                 auto_rotate: bool | None = None, dewarp: bool | None = None):
+                                 auto_rotate: bool | None = None, dewarp: bool | None = None, index: bool | None = None):
         source = server_path(path, kind="file")
         if source.stat().st_size > settings.max_bytes:
             raise HTTPException(413, "Document exceeds maximum file size")
@@ -283,12 +322,12 @@ def create_app(settings: Settings, *, supervise=True):
                 while chunk := await asyncio.to_thread(stream.read, 1024 * 1024):
                     yield chunk
         try:
-            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks(), auto_rotate, dewarp)
+            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks(), auto_rotate, dewarp, index)
         except PermissionError:
             raise HTTPException(403, "Không có quyền đọc file này")
 
     async def accept_job(request: Request, filename: str, document_id: str, parse_method: str, inspection: bool, chunks,
-                         auto_rotate: bool | None = None, dewarp: bool | None = None):
+                         auto_rotate: bool | None = None, dewarp: bool | None = None, index: bool | None = None):
         if health_details()["status"] != "ready":
             raise HTTPException(503, "Engine chưa sẵn sàng; kiểm tra /health/ready và worker.log")
         if not filename or len(filename) > 240 or any(c in filename for c in ("/", "\\")) or any(ord(c) < 32 for c in filename):
@@ -341,9 +380,12 @@ def create_app(settings: Settings, *, supervise=True):
                 options["auto_rotate"] = auto_rotate
             if dewarp is not None:
                 options["dewarp"] = dewarp
+            if index is not None:
+                options["index"] = index
             fingerprint = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
             job = dict(id=job_id, document_id=document_id or job_id, filename=filename, suffix=suffix, size=size,
-                       input_sha256=digest.hexdigest(), parse_method=parse_method, inspection=inspection, auto_rotate=auto_rotate, dewarp=dewarp)
+                       input_sha256=digest.hexdigest(), parse_method=parse_method, inspection=inspection, auto_rotate=auto_rotate, dewarp=dewarp,
+                       index_requested=None if index is None else int(index))
             saved, created = store.create(job, key, fingerprint, settings.max_pending)
             accepted = created
             return JSONResponse(public(saved), status_code=202 if created else 200, headers={"Location": f"/v1/ocr/jobs/{saved['id']}"})
@@ -370,6 +412,34 @@ def create_app(settings: Settings, *, supervise=True):
             return public(store.cancel(job_id))
         except Conflict as exc:
             raise HTTPException(409, str(exc))
+
+    @app.post("/v1/ocr/jobs/{job_id}/index", status_code=202)
+    @app.post("/api/jobs/{job_id}/index", status_code=202, include_in_schema=False)
+    async def reindex(job_id: str):
+        """Index (lại) chunk của job vào Qdrant; job chưa xong thì index ngay khi hoàn tất."""
+        get_job(job_id)
+        try:
+            return public(store.request_index(job_id), manifest=False)
+        except Conflict as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post("/v1/search")
+    @app.post("/api/search", include_in_schema=False)
+    async def search(body: SearchRequest):
+        """Tìm chunk liên quan (BGE-M3 dense + sparse, gộp RRF) trong các tài liệu đã index."""
+        embedder, chunks = await get_searcher()
+        from ocr_index import search as run_search
+        started = time.monotonic()
+        try:
+            async with search_slot:
+                hits = await asyncio.to_thread(run_search, body.query, embedder=embedder, store=chunks, limit=body.limit,
+                                               mode=body.mode, document_ids=body.document_ids)
+        except Exception as exc:
+            raise HTTPException(503, f"Search failed: {type(exc).__name__}: {str(exc)[:300]}")
+        keep = ("id", "score", "document_id", "job_id", "filename", "unit_id", "kind", "text", "page", "bbox",
+                "page_width", "page_height", "section_path", "chunk_index", "chunk_count", "low_quality")
+        return {"query": body.query, "mode": body.mode, "took_ms": round((time.monotonic() - started) * 1000, 1),
+                "results": [{key: hit.get(key) for key in keep} for hit in hits]}
 
     @app.get("/v1/ocr/jobs/{job_id}/result")
     async def result(job_id: str, include_content: bool = True):

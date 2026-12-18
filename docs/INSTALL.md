@@ -37,6 +37,16 @@ models/dewarp/    PP-OCRv5 det + UVDoc grid (nắn phẳng ảnh)   bin/fetch-de
 Máy offline: `ORIENTATION_MODEL_FILE=/đường/dẫn/inference.onnx` và `DEWARP_MODELS_DIR=/thư/mục`
 (chứa `det.onnx`, `uvdoc_grid.onnx`).
 
+Phần tìm kiếm cũng do `bin/install.sh` tải (ghim phiên bản, kiểm SHA-256):
+
+```text
+models/bge-m3/     BAAI/bge-m3 commit 5617a9f (2.2 GB): model, sparse_linear.pt, tokenizer   bin/fetch-embedding-model.sh
+.venv/bin/qdrant   Qdrant v1.20.3, bản musl tĩnh (bản gnu cần glibc 2.43)                    bin/fetch-qdrant.sh
+```
+
+Máy offline: `BGE_M3_DIR=/thư/mục` (chứa các file trên) và `QDRANT_TARBALL=/đường/dẫn/qdrant-…-musl.tar.gz`.
+Có token Hugging Face thì `fetch-embedding-model.sh` đọc từ `$HF_HOME/token`, không cần truyền tay.
+
 ## Cài
 
 ```bash
@@ -58,8 +68,9 @@ bin/smoke.sh                 # OCR ảnh mẫu, so 5/5 dòng tiếng Việt (kh�
 .venv/bin/python -m pytest   # unit test, không cần GPU
 ```
 
-Token cho chunk đếm bằng tokenizer BGE-M3: đặt `OCR_ENGINE_CHUNK_TOKENIZER=/đường/dẫn/tokenizer.json`
-(server) hoặc `--tokenizer` (CLI), hoặc để tự tìm trong cache Hugging Face (`$HF_HOME/hub/models--BAAI--bge-m3`).
+Token cho chunk đếm bằng tokenizer BGE-M3: mặc định lấy `models/bge-m3/tokenizer.json`; đổi bằng
+`OCR_ENGINE_CHUNK_TOKENIZER=/đường/dẫn/tokenizer.json` (server) hoặc `--tokenizer` (CLI). Không có thì
+tìm trong cache Hugging Face (`$HF_HOME/hub/models--BAAI--bge-m3`).
 Thiếu tokenizer thì ước lượng số từ × 1.6 và ghi rõ trong kết quả (`tokenCounter`).
 
 ## Chuyển thư mục hoặc chuyển máy

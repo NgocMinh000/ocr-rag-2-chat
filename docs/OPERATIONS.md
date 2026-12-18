@@ -35,7 +35,20 @@ CLI hỗ trợ --host/--port/--bundle-root/--data-dir. Env:
 | OCR_ENGINE_DEWARP | on; `off` để tắt nắn phẳng ảnh cong (job vẫn bật riêng được bằng `dewarp=true`) |
 | OCR_ENGINE_DEWARP_THREADS | 4 (số luồng CPU của onnxruntime khi nắn) |
 | MINERU_OCR_DET_DB_BOX_THRESH | 0.3 (ngưỡng box của det OCR cho khối text; MinerU gốc 0.5, OCR bảng giữ 0.5). Đặt 0.5 để quay về như MinerU gốc; xem design/DEWARP.md mục 6.6 |
-| OCR_ENGINE_CHUNK_TOKENIZER | rỗng: tự tìm `tokenizer.json` BGE-M3 trong cache Hugging Face; thiếu thì ước lượng token |
+| OCR_ENGINE_CHUNK_TOKENIZER | rỗng: `models/bge-m3/tokenizer.json`, rồi cache Hugging Face; thiếu thì ước lượng token |
+| OCR_ENGINE_INDEX | on; `off` để không tự index sau OCR (job vẫn bật riêng được bằng `index=true`) |
+| OCR_ENGINE_QDRANT_URL / _COLLECTION | http://127.0.0.1:6333 / ocr_chunks |
+| OCR_ENGINE_EMBED_MODEL | rỗng: `models/bge-m3` trong bundle |
+| OCR_ENGINE_EMBED_BATCH_SIZE | 32 (chunk mỗi batch khi embed trên GPU) |
+| OCR_ENGINE_SEARCH_THREADS | 4 (luồng CPU embed câu truy vấn trong API) |
+
+Qdrant: chạy `bin/qdrant.sh` (cùng user với service), cấu hình `config/qdrant.yaml`: chỉ nghe
+127.0.0.1:6333, tắt gRPC, CORS và telemetry; dữ liệu ở `var/qdrant` (đổi bằng `QDRANT_DATA`). Qdrant không
+có xác thực ở cấu hình này nên không mở cổng ra ngoài. Khởi động Qdrant trước service; nếu Qdrant dừng, OCR
+vẫn chạy và job ghi `index_state=failed`, gọi `POST /v1/ocr/jobs/{id}/index` sau khi Qdrant chạy lại.
+Sao lưu: dừng Qdrant rồi chép `var/qdrant`, hoặc dựng lại toàn bộ bằng cách index lại các job (vector chỉ là
+dữ liệu dẫn xuất từ kết quả OCR). Tài nguyên đo trên V100 (2026-12-15): GPU worker thêm khoảng 1.1 GB VRAM
+cho BGE-M3 fp16 (tổng khoảng 2.9 GB khi chạy), API process khoảng 2.2 GB RAM cho BGE-M3 trên CPU.
 
 Chọn file có sẵn trên server (tab "Trên server" của web): khởi động bằng
 `./bin/serve.sh --host 127.0.0.1 --port 8765 --server-files /đường/dẫn/thư-mục`

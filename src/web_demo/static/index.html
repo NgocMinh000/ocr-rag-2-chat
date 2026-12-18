@@ -52,6 +52,19 @@
       <p id="upload-status" class="form-status" role="status"></p>
     </section>
 
+    <section class="panel search-panel" aria-labelledby="search-heading">
+      <h2 id="search-heading">Tìm trong tài liệu đã index</h2>
+      <form id="search-form" class="search-form" role="search">
+        <label for="search-query" class="visually-hidden">Câu hỏi hoặc từ khóa</label>
+        <input id="search-query" type="search" autocomplete="off" maxlength="2000" placeholder="Ví dụ: phương pháp đo hoạt tính chống oxy hóa">
+        <label for="search-mode" class="visually-hidden">Kiểu tìm</label>
+        <select id="search-mode" title="Kiểu tìm"><option value="hybrid">Kết hợp</option><option value="dense">Ngữ nghĩa</option><option value="sparse">Từ khóa</option></select>
+        <button class="btn btn--secondary btn--sm" type="submit">Tìm</button>
+      </form>
+      <p id="search-status" class="form-status" role="status"></p>
+      <div id="search-results" class="search-results" aria-label="Kết quả tìm kiếm"></div>
+    </section>
+
     <section class="panel history-panel" aria-labelledby="history-heading">
       <div class="panel-head"><h2 id="history-heading">Lịch sử</h2><button id="refresh" class="icon-btn" title="Làm mới lịch sử" aria-label="Làm mới lịch sử"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg></button></div>
       <div id="history" class="history"><p class="muted">Chưa có tài liệu.</p></div>

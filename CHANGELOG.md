@@ -1,5 +1,19 @@
 # Changelog
 
+## Embedding + Qdrant — 2026-12-15
+
+- Package `ocr_index`: BGE-M3 dense (1024) + sparse viết bằng transformers, ghi Qdrant collection
+  `ocr_chunks`, tìm kiếm `hybrid` (RRF) / `dense` / `sparse`; CLI `python -m ocr_index index|search|stats`.
+- GPU worker tự index sau mỗi job completed (fail-soft); tham số `index` khi gửi job, `OCR_ENGINE_INDEX`;
+  SQLite schema 4 thêm `index_requested`, `index_state`, `index_info`.
+- API: `POST /v1/search`, `POST /v1/ocr/jobs/{id}/index`; `/api/health` có trạng thái tìm kiếm.
+  Câu hỏi embed trên CPU trong API process.
+- Web: ô tìm kiếm, bấm kết quả mở job và tô chunk; dòng thông tin job ghi trạng thái index.
+- `bin/qdrant.sh`, `config/qdrant.yaml` (chỉ 127.0.0.1), `bin/fetch-qdrant.sh` (v1.20.3 musl, SHA-256),
+  `bin/fetch-embedding-model.sh` (BGE-M3 `5617a9f`, SHA-256); `bin/install.sh` gọi cả hai.
+- Tokenizer chunk mặc định lấy `models/bge-m3/tokenizer.json`.
+- `tools/eval/eval_retrieval.py` và kết quả 40 câu hỏi trong [docs/EVALUATION.md](docs/EVALUATION.md).
+
 ## ocr-rag-2-chat — 2026-12-15
 
 Gom engine `mineru-vietocr-engine` và các lab `mineru-vietocr-*` thành một service, repo đổi tên thành

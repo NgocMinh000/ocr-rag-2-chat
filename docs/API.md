@@ -35,6 +35,9 @@ Chỉ áp dụng cho ảnh (PNG/JPEG/…); PDF, DOCX/PPTX/XLSX và TXT không b�
 đo được trang cong và nắn có lợi; ảnh phẳng giữ nguyên từng byte. Tham số nằm trong fingerprint
 idempotency như `auto_rotate`.
 
+`index=true|false` (tùy chọn): sau khi OCR xong, chia chunk, embedding BGE-M3 và ghi vào Qdrant. Bỏ trống thì
+theo cấu hình server (`OCR_ENGINE_INDEX`, mặc định bật). Tham số nằm trong fingerprint idempotency.
+
 Hỗ trợ PDF, PNG/JPEG/JPG/JP2/WebP/GIF/BMP/TIFF/TIF, DOCX/PPTX/XLSX, TXT.
 Không DOC/PPT/XLS/RTF/ODT; không Office conversion qua LibreOffice.
 Giới hạn: 250 MiB, PDF 200 trang, ảnh 80 megapixel, ảnh nhiều frame bị từ chối.
@@ -50,6 +53,32 @@ hoặc ENGINE_ERROR; quá dung lượng/extension bị từ chối ngay.
 - `POST /v1/ocr/jobs/{id}/cancel`: queued mới hủy được; processing/storing/completed
   trả 409. Cancel lặp lại canceled trả 200. Không giết GPU giữa OCR.
 - `GET /v1/ocr/jobs/{id}/log`: 16 KB log cuối.
+- `POST /v1/ocr/jobs/{id}/index`: index (lại) vào Qdrant, trả 202. Job đã xong: vào hàng đợi index; job
+  chưa xong: index khi hoàn tất (kể cả khi đã gửi `index=false`); job failed/canceled: 409.
+
+Job có thêm `index_requested` (giá trị `index` lúc gửi, `null` = theo server), `index_state` và `index_info`.
+`index_state`: `null` (chưa completed) → `pending` → `indexing` → `indexed` | `failed`, hoặc `skipped`
+(không yêu cầu index). `index_info` khi indexed: `points`, `collection`, `embed_model`, `policy`,
+`token_counter`, `embed_seconds`, `seconds`; khi failed: `error`. Lỗi index không đổi `status` của job.
+
+## Tìm kiếm
+
+`POST /v1/search` với JSON `{"query": "...", "limit": 10, "mode": "hybrid", "document_ids": null}`.
+`limit` 1–50; `mode`: `hybrid` (dense + sparse, gộp Reciprocal Rank Fusion), `dense` (ngữ nghĩa), `sparse`
+(trọng số từ của BGE-M3); `document_ids` giới hạn trong các tài liệu đó (tối đa 100). Câu hỏi được chuẩn
+hóa như văn bản (NFC, dấu thanh oa/oe/uy) trước khi embed. Trả:
+
+```json
+{"query": "...", "mode": "hybrid", "took_ms": 120.4,
+ "results": [{"id": "…", "score": 0.75, "document_id": "ctu_6782", "job_id": "…", "filename": "ctu_6782.pdf",
+              "unit_id": "…", "kind": "text", "text": "…", "page": 4, "bbox": [x0, y0, x1, y1],
+              "page_width": 595, "page_height": 842, "section_path": ["3. KẾT QUẢ VÀ THẢO LUẬN"],
+              "chunk_index": 0, "chunk_count": 1, "low_quality": false}]}
+```
+
+`page` đếm từ 0; `bbox` theo cùng hệ tọa độ với chunk (`GET /api/jobs/{id}/chunks`). Điểm hybrid là điểm RRF,
+chỉ dùng để xếp hạng, không so được giữa các mode. 503 khi model BGE-M3 hoặc Qdrant không sẵn sàng; 422 khi
+tham số sai. Một `document_id` chỉ giữ chunk của lần index gần nhất (OCR lại cùng `document_id` sẽ thay).
 
 Trạng thái: queued → processing → storing → completed; lỗi → failed;
 queued → canceled. `storing` chỉ hoàn thiện file output cục bộ, không upload hệ
