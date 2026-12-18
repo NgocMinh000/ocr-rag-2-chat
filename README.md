@@ -64,7 +64,7 @@ curl -s 127.0.0.1:8782/v1/answer -H 'Content-Type: application/json' \
 
 Giao diện hỏi đáp (sau `bin/up.sh start`) tại `http://127.0.0.1:8783/`; web demo OCR của Service 1 tại `http://127.0.0.1:8780/`.
 Kiểm tra cả luồng: `.venv/bin/python tools/smoke_chat.py FILE.pdf "Câu hỏi về FILE?"`. Từ máy khác dùng SSH tunnel:
-`ssh -N -L 8780:127.0.0.1:8780 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
+`ssh -N -L 8783:127.0.0.1:8783 -L 8780:127.0.0.1:8780 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
 Không chạy CLI OCR cùng lúc với server trên cùng GPU.
 
 ## Tài liệu
