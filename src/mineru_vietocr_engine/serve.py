@@ -21,6 +21,9 @@ def main(argv=None):
     parser.add_argument("--dewarp", choices=("on", "off"), default=None,
                         help="Flatten curved page photos after auto-rotate, before OCR (default on; jobs may override). "
                              "Overrides OCR_ENGINE_DEWARP.")
+    parser.add_argument("--search", choices=("on", "off"), default=None,
+                        help="Serve POST /v1/search from this process (BGE-M3 on CPU, ~2.2 GB RAM); off when the qa "
+                             "service does retrieval. Overrides OCR_ENGINE_SEARCH.")
     args = parser.parse_args(argv)
     os.umask(0o077)
     os.environ["OCR_ENGINE_BUNDLE"] = str(Path(args.bundle_root).resolve())
@@ -32,6 +35,8 @@ def main(argv=None):
         os.environ["OCR_ENGINE_AUTO_ROTATE"] = args.auto_rotate
     if args.dewarp is not None:
         os.environ["OCR_ENGINE_DEWARP"] = args.dewarp
+    if args.search is not None:
+        os.environ["OCR_ENGINE_SEARCH"] = args.search
     from .settings import Settings
     settings = Settings.from_env()
     import uvicorn

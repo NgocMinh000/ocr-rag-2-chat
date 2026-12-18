@@ -22,7 +22,7 @@ bằng transformers và đã đối chiếu với mã nguồn FlagEmbedding. GPU
 - Vector có tên `dense` (1024, cosine) và `sparse`. Payload lưu trên đĩa; index keyword trên `document_id`, `job_id`.
 - Mỗi chunk một point, id = `uuid5(NAMESPACE, "{document_id}:{unitId}")`.
 - Payload: `document_id`, `job_id`, `filename`, `unit_id`, `kind`, `text`, `page`, `bbox`, `bboxes`,
-  `page_width`, `page_height`, `section_path`, `reading_order`, `chunk_index`, `chunk_count`, `low_quality`,
+  `page_width`, `page_height`, `section_path`, `page_headers`, `reading_order`, `chunk_index`, `chunk_count`, `low_quality`,
   `policy`, `embed_model`.
 - Văn bản đem embed là `embedText` của chunk (2 cấp mục cuối + text, xem [CHUNKING.md](CHUNKING.md)); `text` trong
   payload là phần hiển thị.
@@ -55,6 +55,13 @@ Kết quả đánh giá chất lượng tìm kiếm: [EVALUATION.md](EVALUATION.
 
 ## Giới hạn
 
-- Chunk rất ngắn (ví dụ từng chữ trong trang sách tập đánh vần) vẫn thành point riêng; chưa gộp chunk < 40 token.
+- Chunk rất ngắn (ví dụ từng chữ trong trang sách tập đánh vần) vẫn thành point riêng. Đo 18/12/2026 trên 11 tài
+  liệu mẫu: 29/128 chunk dưới 40 token, nhưng 20 trong số đó thuộc một trang tập đánh vần (`vi_textbook_42`, chữ rời
+  như "MÙA", "NÓNG"); bỏ trang đó còn 9/106 (8,5%), đều là nội dung đứng riêng (dòng DOI, một câu hỏi của đề thi).
+  Giữ nguyên quy tắc chunk; service qa gộp chunk liền kề cùng tài liệu khi đưa vào prompt.
+- Header trang (`page_headers`: tên tạp chí, công ty và kỳ báo cáo, tên sách) nằm trong payload nhưng **không** được
+  embed, nên câu hỏi chỉ khớp với header (ví dụ tên công ty của một bảng báo cáo tài chính) có thể không tìm ra
+  chunk. Có embed header hay không sẽ đo ở bước 4 của [SERVICES.md](SERVICES.md).
+- Xóa tài liệu: `DELETE /v1/documents/{document_id}` ([API.md](API.md#xóa-tài-liệu-khỏi-chỉ-mục)).
 - Không có phân quyền theo tài liệu/người dùng: ai gọi được API thì tìm được mọi tài liệu đã index.
 - Chưa có reranker; chưa có bước chat (LLM).

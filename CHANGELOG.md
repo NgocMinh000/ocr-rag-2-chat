@@ -1,5 +1,16 @@
 # Changelog
 
+## Tách 3 service: bước 2–3 — 2026-12-18
+
+- Thiết kế và kế hoạch: [docs/SERVICES.md](docs/SERVICES.md) (ocr, qa, chat + backend tạm).
+- Cổng mặc định của Service 1 đổi 8765 → **8780** (8765 đang bị tiến trình khác chiếm); backend 8781, qa 8782,
+  chat 8783.
+- Package `service_contracts` (hợp đồng dữ liệu), `service_common` (request id, log, health, env), khung
+  `mini_backend`, `qa_service`, `chat_service`; `bin/backend.sh`, `bin/qa.sh`, `bin/chat.sh`, `bin/up.sh`.
+- Service 1: `DELETE /v1/documents/{document_id}` (xóa chunk khỏi Qdrant, `index_state=deleted`);
+  `OCR_ENGINE_SEARCH=on|off` / `--search`; `/api/health` có thêm mục `index`; payload Qdrant và kết quả
+  `/v1/search` có `page_headers`.
+
 ## Embedding + Qdrant — 2026-12-15
 
 - Package `ocr_index`: BGE-M3 dense (1024) + sparse viết bằng transformers, ghi Qdrant collection

@@ -60,6 +60,7 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
     preview_lock = asyncio.Lock()
     supervisor_state = {"status": "starting"}
     search_state = {"backend": searcher, "error": None}
+    chunk_state = {"store": searcher[1] if searcher else None}  # Qdrant cho xóa tài liệu; không cần embedder
     search_lock = asyncio.Lock()
     search_slot = asyncio.Semaphore(1)  # một truy vấn CPU một lúc, tránh tranh luồng
 
@@ -68,7 +69,14 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
         config = settings.index_config()
         return config.embedder("cpu", threads=settings.search_threads), config.store()
 
+    def get_chunk_store():
+        if chunk_state["store"] is None:
+            chunk_state["store"] = settings.index_config().store()  # chỉ tạo client, chưa kết nối
+        return chunk_state["store"]
+
     async def get_searcher():
+        if not settings.search:
+            raise HTTPException(404, "Search is turned off on this server (OCR_ENGINE_SEARCH=off); use the qa service")
         if search_state["backend"] is None:
             async with search_lock:
                 if search_state["backend"] is None:
@@ -149,7 +157,7 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
                 fcntl.flock(gpu_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             store.recover()
             task = asyncio.create_task(supervisor())
-            if settings.index:
+            if settings.search:
                 preload = asyncio.create_task(get_searcher())
                 preload.add_done_callback(lambda t: t.cancelled() or t.exception())  # lỗi đã ghi vào search_state
             yield
@@ -219,7 +227,8 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
         counts = store.counts()
         return {**worker["details"], "status": status, "max_bytes": settings.max_bytes,
                 "pending": sum(counts.get(s, 0) for s in ("queued", "processing", "storing")),
-                "search": {"enabled": settings.index, "loaded": search_state["backend"] is not None,
+                "index": {"enabled": settings.index, "jobs": store.index_counts()},
+                "search": {"enabled": settings.search, "loaded": search_state["backend"] is not None,
                            "error": search_state["error"], "jobs": store.index_counts()}}
 
     @app.get("/health/live")
@@ -423,6 +432,29 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
         except Conflict as exc:
             raise HTTPException(409, str(exc))
 
+    @app.delete("/v1/documents/{document_id}")
+    async def delete_document(document_id: str):
+        """Xóa mọi chunk của document_id khỏi Qdrant; job và kết quả OCR giữ nguyên (index lại được bằng /index)."""
+        if not document_id or len(document_id) > 200:
+            raise HTTPException(422, "Invalid document_id")
+        try:
+            jobs = store.check_document_deletable(document_id)
+        except Conflict as exc:
+            raise HTTPException(409, str(exc))
+        chunks = get_chunk_store()
+        try:
+            points = await asyncio.to_thread(chunks.count, document_id)
+            if jobs is None and points == 0:
+                raise HTTPException(404, "Document not found")
+            if points:
+                await asyncio.to_thread(chunks.delete_document, document_id)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(503, f"Vector store unavailable: {type(exc).__name__}: {str(exc)[:300]}")
+        marked = store.mark_document_deleted(document_id) if jobs else 0
+        return {"document_id": document_id, "deleted_points": points, "jobs": jobs or 0, "jobs_marked": marked}
+
     @app.post("/v1/search")
     @app.post("/api/search", include_in_schema=False)
     async def search(body: SearchRequest):
@@ -437,7 +469,7 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
         except Exception as exc:
             raise HTTPException(503, f"Search failed: {type(exc).__name__}: {str(exc)[:300]}")
         keep = ("id", "score", "document_id", "job_id", "filename", "unit_id", "kind", "text", "page", "bbox",
-                "page_width", "page_height", "section_path", "chunk_index", "chunk_count", "low_quality")
+                "page_width", "page_height", "section_path", "page_headers", "chunk_index", "chunk_count", "low_quality")
         return {"query": body.query, "mode": body.mode, "took_ms": round((time.monotonic() - started) * 1000, 1),
                 "results": [{key: hit.get(key) for key in keep} for hit in hits]}
 

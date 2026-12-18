@@ -357,6 +357,44 @@
         }
       }
     },
+    "/v1/documents/{document_id}": {
+      "delete": {
+        "summary": "Delete Document",
+        "description": "Xóa mọi chunk của document_id khỏi Qdrant; job và kết quả OCR giữ nguyên (index lại được bằng /index).",
+        "operationId": "delete_document_v1_documents__document_id__delete",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/search": {
       "post": {
         "summary": "Search",

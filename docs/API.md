@@ -58,8 +58,23 @@ hoặc ENGINE_ERROR; quá dung lượng/extension bị từ chối ngay.
 
 Job có thêm `index_requested` (giá trị `index` lúc gửi, `null` = theo server), `index_state` và `index_info`.
 `index_state`: `null` (chưa completed) → `pending` → `indexing` → `indexed` | `failed`, hoặc `skipped`
-(không yêu cầu index). `index_info` khi indexed: `points`, `collection`, `embed_model`, `policy`,
+(không yêu cầu index), hoặc `deleted` (chunk đã bị xóa bằng `DELETE /v1/documents/{document_id}`). `index_info` khi indexed: `points`, `collection`, `embed_model`, `policy`,
 `token_counter`, `embed_seconds`, `seconds`; khi failed: `error`. Lỗi index không đổi `status` của job.
+
+## Xóa tài liệu khỏi chỉ mục
+
+`DELETE /v1/documents/{document_id}` xóa mọi chunk của `document_id` khỏi Qdrant. Job, file input và kết quả OCR
+giữ nguyên (service không tự xóa dữ liệu job); các job `completed` của tài liệu chuyển `index_state=deleted`, và
+`POST /v1/ocr/jobs/{id}/index` index lại được. Trả:
+
+```json
+{"document_id": "6f1c…", "deleted_points": 58, "jobs": 1, "jobs_marked": 1}
+```
+
+404 khi không có job nào mang `document_id` đó và Qdrant cũng không có chunk của nó (chunk index bằng CLI, không có
+job, vẫn xóa được). 409 khi còn job của tài liệu đang `queued`/`processing`/`storing` hoặc đang chờ/đang index
+(`pending`/`indexing`): index chạy sau lúc xóa sẽ ghi chunk trở lại, nên gọi lại khi xong. 503 khi Qdrant không
+trả lời; khi đó không có gì bị đánh dấu. Gọi lại khi đã xóa trả `deleted_points: 0`.
 
 ## Tìm kiếm
 
@@ -73,12 +88,15 @@ hóa như văn bản (NFC, dấu thanh oa/oe/uy) trước khi embed. Trả:
  "results": [{"id": "…", "score": 0.75, "document_id": "ctu_6782", "job_id": "…", "filename": "ctu_6782.pdf",
               "unit_id": "…", "kind": "text", "text": "…", "page": 4, "bbox": [x0, y0, x1, y1],
               "page_width": 595, "page_height": 842, "section_path": ["3. KẾT QUẢ VÀ THẢO LUẬN"],
-              "chunk_index": 0, "chunk_count": 1, "low_quality": false}]}
+              "page_headers": ["Tạp chí Khoa học Đại học Cần Thơ"], "chunk_index": 0, "chunk_count": 1,
+              "low_quality": false}]}
 ```
 
 `page` đếm từ 0; `bbox` theo cùng hệ tọa độ với chunk (`GET /api/jobs/{id}/chunks`). Điểm hybrid là điểm RRF,
-chỉ dùng để xếp hạng, không so được giữa các mode. 503 khi model BGE-M3 hoặc Qdrant không sẵn sàng; 422 khi
-tham số sai. Một `document_id` chỉ giữ chunk của lần index gần nhất (OCR lại cùng `document_id` sẽ thay).
+chỉ dùng để xếp hạng, không so được giữa các mode. `page_headers` là header của trang (không được embed, chunk
+index trước 18/12/2026 không có trường này cho tới khi index lại). 503 khi model BGE-M3 hoặc Qdrant không sẵn
+sàng; 422 khi tham số sai; 404 khi server chạy với `OCR_ENGINE_SEARCH=off` (tìm kiếm do service qa đảm nhận,
+xem [SERVICES.md](SERVICES.md)). Một `document_id` chỉ giữ chunk của lần index gần nhất (OCR lại cùng `document_id` sẽ thay).
 
 Trạng thái: queued → processing → storing → completed; lỗi → failed;
 queued → canceled. `storing` chỉ hoàn thiện file output cục bộ, không upload hệ

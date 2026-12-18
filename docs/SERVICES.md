@@ -275,7 +275,7 @@ question + history
   │     ra một dòng: câu hỏi độc lập; lỗi/timeout 15 s → dùng câu gốc
   ├─ 2. retrieve: BGE-M3 (CPU) → Qdrant hybrid RRF, 30 ứng viên, lọc document_ids
   ├─ 3. rerank: bge-reranker-v2-m3 (GPU fp16) trên 30 ứng viên → giữ tối đa 5 có điểm ≥ QA_MIN_RERANK
-  │     gộp chunk liền kề cùng tài liệu (chunk_index liên tiếp) thành một nguồn
+  │     gộp chunk liền kề cùng tài liệu (reading_order liên tiếp) thành một nguồn
   ├─ 4. điểm cao nhất < QA_EVIDENCE_THRESHOLD                         → insufficient_evidence, không gọi LLM
   ├─ 5. ghép prompt: hệ thống + nguồn [1]..[k] (≤ QA_CONTEXT_TOKENS) + 2 lượt gần nhất + câu hỏi
   ├─ 6. LLM: max_tokens 512, temperature 0, enable_thinking=false, timeout 120 s, xếp hàng (1 lời gọi một lúc)
@@ -305,7 +305,8 @@ Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu được cung
 - Trả lời bằng tiếng Việt, ngắn gọn, giữ nguyên số liệu, tên riêng, mã số như trong nguồn.
 ```
 
-Mỗi nguồn trong prompt: `[n] {filename}, trang {page+1}, mục {section_path cuối}\n{text}`.
+Mỗi nguồn trong prompt: `[n] {filename}, trang {page+1}, {page_headers nếu có}, mục {section_path cuối}\n{text}`.
+Header trang không được embed nhưng có trong payload; đưa vào prompt để LLM biết bảng số liệu thuộc công ty/kỳ nào.
 
 Vì sao không có bước "LLM kiểm tra câu trả lời" như bản vẽ: mỗi lời gọi LLM thêm 10–20 s với server hiện tại.
 Kiểm tra bằng code (trích dẫn tồn tại, có ít nhất một trích dẫn) và ngưỡng rerank đặt trước LLM bao được hai
@@ -344,7 +345,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 0 | Commit embedding/Qdrant | | xong (`457f907`) |
 | 1 | Tài liệu này | 0 | xong |
 | 2 | Nền chung: contracts, bố cục, script, cổng | 1 | xong |
-| 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | nhỏ |
+| 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | xong |
 | 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | vừa |
 | 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | lớn |
 | 6 | mini_backend | 2, 3 | vừa |
@@ -377,23 +378,29 @@ Test: `tests/test_contracts.py` (ví dụ JSON của mục 5 parse được, gi�
 tài liệu này), `tests/test_services_skeleton.py` (health, request id được giữ và chuyển tiếp, cấu hình từ môi
 trường, backend/chat/qa khung không import torch).
 
-### Bước 3: thay đổi ở Service 1
+### Bước 3: thay đổi ở Service 1 (xong 18/12/2026)
 
-Việc:
-1. `DELETE /v1/documents/{document_id}`: gọi `ChunkStore.delete_document()`; trả số point đã xóa. Job đang
-   `indexing` cho tài liệu đó → 409. Ghi vào `docs/API.md` và `docs/openapi.json` (`tools/export_engine_openapi.py`).
-2. Biến `OCR_ENGINE_SEARCH=on|off` (mặc định `on` để không phá web demo): `off` thì API không nạp BGE-M3 trên
-   CPU và `/v1/search` trả 404; dùng khi qa chạy, tiết kiệm ~2.2 GB RAM. Ô tìm của web demo ẩn khi `off`.
-3. Chunk ngắn: quy tắc gộp `< 40 token` đã có (cùng trang, cột, mục). Đo trên 11 tài liệu mẫu tỉ lệ chunk dưới 40
-   token còn lại; nếu đáng kể (ví dụ > 15%), thử nới điều kiện "cùng mục" cho trang thưa chữ, so hit@5 bằng
-   `tools/eval/eval_retrieval.py`. Không đổi nếu số đo xấu đi. Phía qa đã có lưới an toàn (gộp chunk liền kề ở
-   bước 3 của pipeline).
-4. Header trang (`metadata.pageHeaders`, xem [KNOWN_ISSUES.md](KNOWN_ISSUES.md) mục 1) hiện **không** nằm trong
-   `embedText` (chỉ có 2 cấp mục cuối + text). Quyết định: ghi là giới hạn đã biết của RAG (câu hỏi về tên/liên
-   hệ ở đầu trang CV), hoặc thêm một unit `kind=page_header` cho trang có header; nếu thêm, đo lại bằng
-   `eval_retrieval.py` vì đổi `policy` của chunk.
+Đã làm:
+1. `DELETE /v1/documents/{document_id}` ([API.md](API.md#xóa-tài-liệu-khỏi-chỉ-mục)): xóa chunk trong Qdrant, các
+   job `completed` của tài liệu chuyển `index_state=deleted` (index lại được). 409 khi còn job đang OCR **hoặc đang
+   chờ/đang index** (index chạy sau lúc xóa sẽ ghi chunk trở lại, nên chặn cả `pending` chứ không chỉ `indexing`);
+   404 khi không có job lẫn chunk; 503 khi Qdrant không trả lời (khi đó không đánh dấu gì). Thứ tự: kiểm tra → xóa
+   trong Qdrant → đánh dấu job, và bước đánh dấu bỏ qua job vừa được yêu cầu index lại trong lúc xóa.
+2. `OCR_ENGINE_SEARCH=on|off` (cờ `--search`): `off` thì API không nạp BGE-M3 trên CPU, `/v1/search` trả 404, ô tìm
+   của web demo ẩn. `/api/health` tách `index` (worker có tự index không) khỏi `search` (API có phục vụ tìm kiếm
+   không). Mặc định vẫn `on`; `bin/up.sh` chuyển sang `off` ở bước 4 khi qa có `/v1/retrieve`.
+3. Chunk ngắn, đo trên 11 tài liệu mẫu (`data/runs/eval-index`): 29/128 chunk dưới 40 token, nhưng 20 cái thuộc một
+   trang tập đánh vần (`vi_textbook_42`, chữ rời "MÙA", "NÓNG"; gộp cũng không thành câu). Bỏ trang đó: 9/106 (8,5%),
+   đều là nội dung đứng riêng (dòng DOI, một câu hỏi của đề thi, một ý của slide). **Giữ nguyên quy tắc chunk**;
+   qa gộp chunk liền kề khi dựng prompt.
+4. Header trang: 7/11 tài liệu có header mang thông tin mà chunk không lặp lại (tên tạp chí và số tập, tên công ty +
+   kỳ báo cáo + tên bảng của báo cáo tài chính, tên sách). Đã thêm `page_headers` vào payload Qdrant (và
+   `Source.page_headers` trong hợp đồng) để qa đưa vào prompt; **chưa embed** header. Chunk đã index trước đó không
+   có trường này cho tới khi index lại. Có embed hay không: đo ở bước 4 (mục 7 dưới đây).
 
-Xong khi: test cho endpoint xóa (point biến mất, 404 khi không có, 409 khi đang index) và cho `OCR_ENGINE_SEARCH=off`.
+Test: xóa (point biến mất, tài liệu khác giữ nguyên, xóa lại không lỗi, 409 khi đang chờ index, 404, chunk không
+có job, index lại sau khi xóa, Qdrant lỗi → 503 và không đánh dấu), `search=off` và đọc từ môi trường,
+`page_headers` có trong payload nhưng không nằm trong văn bản được embed.
 
 ### Bước 4: qa phần truy hồi
 
@@ -404,12 +411,16 @@ Việc:
    `fetch-embedding-model.sh`) vào `models/bge-reranker-v2-m3`; ghi giấy phép vào `THIRD_PARTY_NOTICES.md`.
 3. `qa_service/rerank.py`: `Reranker.score(query, texts) -> list[float]` (sigmoid logit), batch 16, fp16 trên GPU,
    giới hạn 512 token mỗi cặp. Dùng `embedText` hay `text`: thử cả hai ở bước 4.5.
-4. Gộp chunk liền kề cùng tài liệu (`chunk_index` liên tiếp, cùng `page` hoặc trang kế) thành một nguồn, giữ
+4. Gộp chunk liền kề cùng tài liệu (`reading_order` liên tiếp, cùng `page` hoặc trang kế) thành một nguồn, giữ
    danh sách `unit_id` và `bboxes`.
 5. Mở rộng bộ đánh giá: `data/eval/queries.jsonl` (40 câu có đáp án) + **20 câu không có đáp án trong kho**
    (`"answerable": false`). Sửa `tools/eval/eval_retrieval.py` để chạy qua qa `/v1/retrieve` với `rerank` bật/tắt,
    in hit@1, hit@5, MRR và phân bố điểm rerank cao nhất của hai nhóm câu.
 6. Chốt `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` từ phân bố đó; ghi số đo vào `docs/EVALUATION.md`.
+7. Header trang: thêm vài câu chỉ khớp với header (ví dụ hỏi số liệu của "Thủy sản Mekong quý 2/2025") vào bộ đánh
+   giá; so (a) như hiện tại với (b) thêm `page_headers` vào văn bản đưa cho reranker, và nếu (b) chưa đủ thì
+   (c) thêm header vào `embedText` (đổi `policy` chunk, phải index lại). Chọn phương án đơn giản nhất đạt hit@5.
+8. `bin/up.sh`: chạy Service 1 với `--search off` khi qa đã có `/v1/retrieve`; web demo vẫn dùng được phần OCR.
 
 Xong khi: `/v1/retrieve` chạy; rerank không làm hit@5 tụt so với hybrid (1.000) và cải thiện hit@1 (hiện 0.800),
 hoặc ghi rõ nếu không; có ngưỡng đã chọn và lý do; thời gian rerank 30 ứng viên trên V100 được đo (mục tiêu

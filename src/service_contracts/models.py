@@ -92,6 +92,7 @@ class Source(_Response):
     page_width: float | None = None
     page_height: float | None = None
     section_path: list[str] = Field(default_factory=list)
+    page_headers: list[str] = Field(default_factory=list)  # header trang (tên tạp chí, công ty, kỳ báo cáo…); không embed
     chunk_index: int | None = None
     low_quality: bool = False
     score: float | None = None                # điểm truy hồi (RRF/cosine/sparse), chỉ so được trong cùng mode

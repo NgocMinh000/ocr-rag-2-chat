@@ -36,6 +36,8 @@ class Settings:
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_collection: str = "ocr_chunks"
     embed_batch_size: int = 32
+    # POST /v1/search in the API process (BGE-M3 on CPU, ~2.2 GB RAM). Turn off when the qa service does retrieval.
+    search: bool = True
     # Query embedding runs on CPU in the API process so search works while the GPU is busy with OCR.
     search_threads: int = 4
 
@@ -89,6 +91,7 @@ class Settings:
             qdrant_url=os.getenv("OCR_ENGINE_QDRANT_URL", "http://127.0.0.1:6333"),
             qdrant_collection=os.getenv("OCR_ENGINE_QDRANT_COLLECTION", "ocr_chunks"),
             embed_batch_size=int(os.getenv("OCR_ENGINE_EMBED_BATCH_SIZE", "32")),
+            search=parse_switch(os.getenv("OCR_ENGINE_SEARCH", "on"), "OCR_ENGINE_SEARCH"),
             search_threads=int(os.getenv("OCR_ENGINE_SEARCH_THREADS", "4")),
         )
 

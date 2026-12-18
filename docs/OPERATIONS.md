@@ -40,6 +40,7 @@ CLI hỗ trợ --host/--port/--bundle-root/--data-dir. Env:
 | OCR_ENGINE_QDRANT_URL / _COLLECTION | http://127.0.0.1:6333 / ocr_chunks |
 | OCR_ENGINE_EMBED_MODEL | rỗng: `models/bge-m3` trong bundle |
 | OCR_ENGINE_EMBED_BATCH_SIZE | 32 (chunk mỗi batch khi embed trên GPU) |
+| OCR_ENGINE_SEARCH | on; `off` để API không nạp BGE-M3 trên CPU (~2.2 GB RAM) và `/v1/search` trả 404, khi service qa đảm nhận tìm kiếm (cờ `--search off`) |
 | OCR_ENGINE_SEARCH_THREADS | 4 (luồng CPU embed câu truy vấn trong API) |
 
 Qdrant: chạy `bin/qdrant.sh` (cùng user với service), cấu hình `config/qdrant.yaml`: chỉ nghe

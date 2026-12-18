@@ -50,7 +50,8 @@ def payload(unit: dict[str, Any], *, document_id: str, job_id: str, filename: st
         "unit_id": unit["unitId"], "kind": unit["kind"], "text": unit["text"],
         "page": unit["pageIndex"], "bbox": unit["bbox"], "bboxes": meta.get("bboxes"),
         "page_width": unit["pageWidth"], "page_height": unit["pageHeight"],
-        "section_path": meta.get("sectionPath") or [], "reading_order": unit["readingOrder"],
+        "section_path": meta.get("sectionPath") or [], "page_headers": meta.get("pageHeaders") or [],
+        "reading_order": unit["readingOrder"],
         "chunk_index": unit["chunkIndex"], "chunk_count": unit["chunkCount"],
         "low_quality": bool(meta.get("lowQuality")), "policy": meta.get("policy"), "embed_model": EMBED_MODEL,
     }

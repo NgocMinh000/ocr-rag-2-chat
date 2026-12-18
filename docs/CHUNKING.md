@@ -59,6 +59,9 @@ thì ước lượng số từ × 1.6; `tokenCounter` trong kết quả ghi rõ 
 ## Vấn đề còn mở
 
 - Trang thưa chữ (slide, trang sách giáo khoa có nhiều hình) vẫn ra chunk rất ngắn (dưới 40 token) vì không
-  có khối cùng mục/cùng cột để gộp, ví dụ `vi_slide_11`, `vi_textbook_42`. Chưa quyết có nới quy tắc gộp hay không.
+  có khối cùng mục/cùng cột để gộp, ví dụ `vi_slide_11`, `vi_textbook_42`. Quyết định 18/12/2026: **giữ nguyên**
+  quy tắc. Trên 11 tài liệu mẫu, 20/29 chunk ngắn thuộc riêng `vi_textbook_42` (chữ rời của sách tập đánh vần, gộp
+  cũng không thành câu); phần còn lại (8,5% số chunk) là nội dung đứng riêng. Service qa gộp chunk liền kề khi
+  dựng prompt (xem [SERVICES.md](SERVICES.md) mục 6).
 - Công thức hóa học/ký hiệu lạ VietOCR không nhận được thành `?` (ví dụ DPPH); chỉ được đếm trong `quality`.
 - Chunk từ server dùng thang bbox 0–1000 vì job server không giữ `debug/middle.json`.

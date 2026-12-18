@@ -23,7 +23,7 @@ for (const event of ['dragenter','dragover']) $('dropzone').addEventListener(eve
 for (const event of ['dragleave','drop']) $('dropzone').addEventListener(event,e=>{e.preventDefault();$('dropzone').classList.remove('drag');});
 $('dropzone').addEventListener('drop',e=>chooseFile(e.dataTransfer.files[0]));
 async function health() {
-  try { const h=await (await api('/api/health')).json(); engineReady=h.status==='ready'; $('engine').className=`engine-status ${engineReady?'ready':'failed'}`; $('engine').querySelector('span').textContent=engineReady?`Sẵn sàng · ${h.gpu?.replace('NVIDIA GeForce ','') || 'GPU'}`:h.status==='checking'?'Engine đang khởi động…':'Engine chưa sẵn sàng'; $('engine-error').classList.toggle('hidden',engineReady); $('engine-error').textContent=h.error||''; }
+  try { const h=await (await api('/api/health')).json(); engineReady=h.status==='ready'; $('engine').className=`engine-status ${engineReady?'ready':'failed'}`; $('engine').querySelector('span').textContent=engineReady?`Sẵn sàng · ${h.gpu?.replace('NVIDIA GeForce ','') || 'GPU'}`:h.status==='checking'?'Engine đang khởi động…':'Engine chưa sẵn sàng'; $('engine-error').classList.toggle('hidden',engineReady); $('engine-error').textContent=h.error||''; document.querySelector('.search-panel').classList.toggle('hidden',h.search?.enabled===false); }
   catch(e) {engineReady=false;$('engine').className='engine-status failed';$('engine').querySelector('span').textContent='Mất kết nối máy chủ';}
   syncSubmit();
 }
@@ -285,7 +285,7 @@ $('chunk-filter').onchange=renderChunkList;
 
 // Tìm kiếm: POST /api/search (BGE-M3 dense + sparse trong Qdrant). Nhấn kết quả mở job và tô chunk đó.
 let pendingUnit=null;
-const indexStates={pending:'chờ index',indexing:'đang index',failed:'index lỗi',skipped:'không index'};
+const indexStates={pending:'chờ index',indexing:'đang index',failed:'index lỗi',skipped:'không index',deleted:'đã xóa khỏi index'};
 function indexNote(job){const s=job.index_state;if(!s)return '';if(s==='indexed')return ` · Đã index ${job.index_info?.points??''} chunk`;return ` · ${indexStates[s]||s}${s==='failed'&&job.index_info?.error?` (${job.index_info.error.slice(0,120)})`:''}`;}
 function showChunk(i){$('chunk-filter').value='all';renderChunkList();pickChunk(i,'page');pickChunk(i,'list');$('chunk-card').scrollIntoView({behavior:'smooth',block:'start'});}
 async function openHit(hit){

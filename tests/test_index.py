@@ -168,3 +168,93 @@ def test_search_unavailable_is_503(tmp_path):
         response = c.post("/v1/search", json={"query": "thủ đô"})
         assert response.status_code == 503 and "BGE-M3" in response.json()["detail"]
         assert "BGE-M3" in c.get("/api/health").json()["search"]["error"]
+
+
+def completed_job(store, job_id, document_id, index_state="indexed"):
+    base = dict(filename="a.txt", suffix=".txt", size=1, input_sha256="0", parse_method="auto", inspection=False)
+    store.create({**base, "id": job_id, "document_id": document_id}, job_id, job_id, 10)
+    assert store.claim("w")["id"] == job_id
+    store.finish(job_id, "w", status="completed", manifest={}, result_path="x", index_default=True)
+    if index_state != "pending":
+        store.claim_index()
+        store.set_index(job_id, index_state, {"points": 4}, only_from=("indexing",))
+
+
+def test_api_delete_document(tmp_path, chunks):
+    embedder = FakeEmbedder()
+    for doc in ("doc-a", "doc-b"):
+        index_result(result_dir(tmp_path, doc), embedder=embedder, store=chunks, document_id=doc, job_id=doc, filename="a.pdf")
+    settings = Settings(tmp_path / "bundle", tmp_path / "data", allowed_hosts=("testserver",))
+    app = create_app(settings, supervise=False, searcher=(embedder, chunks))
+    store = app.state.store
+    completed_job(store, "a" * 32, "doc-a")
+    completed_job(store, "b" * 32, "doc-b", index_state="pending")
+    with TestClient(app) as c:
+        response = c.delete("/v1/documents/doc-a")
+        assert response.status_code == 200
+        assert response.json() == {"document_id": "doc-a", "deleted_points": 4, "jobs": 1, "jobs_marked": 1}
+        assert chunks.count("doc-a") == 0 and chunks.count("doc-b") == 4
+        assert store.get("a" * 32)["index_state"] == "deleted" and store.get("a" * 32)["index_info"] is None
+        assert c.delete("/v1/documents/doc-a").json()["deleted_points"] == 0  # job vẫn còn: xóa lại không lỗi
+        assert c.delete("/v1/documents/doc-b").status_code == 409  # đang chờ index: index sau sẽ ghi lại chunk
+        assert chunks.count("doc-b") == 4
+        assert c.delete("/v1/documents/nope").status_code == 404
+        # Chunk có trong Qdrant nhưng không có job (index bằng CLI) vẫn xóa được.
+        index_result(result_dir(tmp_path, "cli"), embedder=embedder, store=chunks, document_id="doc-cli", job_id="x", filename="a.pdf")
+        assert c.delete("/v1/documents/doc-cli").json() == {"document_id": "doc-cli", "deleted_points": 4, "jobs": 0, "jobs_marked": 0}
+        # Index lại tài liệu đã xóa là yêu cầu tường minh: được phép.
+        assert c.post("/v1/ocr/jobs/" + "a" * 32 + "/index").json()["index_state"] == "pending"
+        assert c.get("/api/health").json()["index"]["jobs"] == {"pending": 2}
+
+
+def test_api_delete_document_vector_store_down(tmp_path):
+    class Down:
+        def count(self, document_id):
+            raise ConnectionError("qdrant down")
+
+    settings = Settings(tmp_path / "bundle", tmp_path / "data", allowed_hosts=("testserver",))
+    app = create_app(settings, supervise=False, searcher=(FakeEmbedder(), Down()))
+    completed_job(app.state.store, "a" * 32, "doc-a")
+    with TestClient(app) as c:
+        response = c.delete("/v1/documents/doc-a")
+        assert response.status_code == 503 and "qdrant down" in response.json()["detail"]
+    assert app.state.store.get("a" * 32)["index_state"] == "indexed"  # chưa xóa được thì không đánh dấu
+
+
+def test_search_off(tmp_path, chunks):
+    settings = Settings(tmp_path / "bundle", tmp_path / "data", allowed_hosts=("testserver",), search=False)
+    with TestClient(create_app(settings, supervise=False)) as c:
+        response = c.post("/v1/search", json={"query": "thủ đô"})
+        assert response.status_code == 404 and "OCR_ENGINE_SEARCH=off" in response.json()["detail"]
+        health = c.get("/api/health").json()
+        assert health["search"] == {"enabled": False, "loaded": False, "error": None, "jobs": {}}
+        assert health["index"]["enabled"] is True
+
+
+def test_search_switch_from_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("OCR_ENGINE_BUNDLE", str(tmp_path))
+    monkeypatch.setenv("OCR_ENGINE_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("OCR_ENGINE_SEARCH", "off")
+    assert Settings.from_env().search is False
+    monkeypatch.setenv("OCR_ENGINE_SEARCH", "maybe")
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_page_headers_in_payload_not_in_embed_text(tmp_path, chunks):
+    folder = tmp_path / "report"
+    folder.mkdir()
+    items = [{"type": "header", "text": "CÔNG TY CỔ PHẦN THỦY SẢN MEKONG BÁO CÁO TÀI CHÍNH QUÝ 2 NĂM 2025", "page_idx": 0},
+             {"type": "text", "text": "Tổng tài sản cuối kỳ đạt 1.234 tỷ đồng, tăng so với đầu năm.", "page_idx": 0}]
+    (folder / "content_list.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    seen = []
+
+    class Recording(FakeEmbedder):
+        def encode(self, texts):
+            seen.extend(texts)
+            return super().encode(texts)
+
+    index_result(folder, embedder=Recording(), store=chunks, document_id="r", job_id="j", filename="r.pdf")
+    hit = search("tổng tài sản", embedder=FakeEmbedder(), store=chunks, limit=1)[0]
+    assert hit["page_headers"] == ["CÔNG TY CỔ PHẦN THỦY SẢN MEKONG BÁO CÁO TÀI CHÍNH QUÝ 2 NĂM 2025"]
+    assert seen and not any("MEKONG" in text for text in seen)  # header chưa được embed (bước 4 sẽ đo)

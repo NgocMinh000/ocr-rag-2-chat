@@ -50,7 +50,7 @@ class Store:
             if "dewarp" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN dewarp INTEGER")
             # Schema 4: embedding/Qdrant index per job. index_requested NULL = follow the server setting;
-            # index_state NULL (not completed yet) | pending | indexing | indexed | failed | skipped.
+            # index_state NULL (not completed yet) | pending | indexing | indexed | failed | skipped | deleted.
             for name, kind in (("index_requested", "INTEGER"), ("index_state", "TEXT"), ("index_info", "TEXT")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
@@ -225,6 +225,24 @@ class Store:
         """Worker mới khởi động: các job đang 'indexing' của worker cũ quay lại hàng đợi."""
         with self.connect() as db:
             return db.execute("UPDATE jobs SET index_state='pending',updated_at=? WHERE index_state='indexing'", (time.time(),)).rowcount
+
+    def check_document_deletable(self, document_id):
+        """Số job của document_id (None nếu không có). Conflict khi còn job đang OCR hoặc đang chờ/đang index,
+        vì index chạy sau lúc xóa sẽ ghi chunk trở lại."""
+        with self.connect() as db:
+            rows = db.execute("SELECT status,index_state FROM jobs WHERE document_id=?", (document_id,)).fetchall()
+        if not rows:
+            return None
+        if any(r[0] in ("queued", "processing", "storing") or r[1] in ("pending", "indexing") for r in rows):
+            raise Conflict("Document is still being processed or indexed; retry when it finishes")
+        return len(rows)
+
+    def mark_document_deleted(self, document_id):
+        """Sau khi đã xóa chunk trong Qdrant: index_state=deleted cho các job đã xong. Không đụng job vừa được yêu cầu
+        index lại (pending/indexing) trong lúc xóa: yêu cầu mới hơn thắng."""
+        with self.connect() as db:
+            return db.execute("UPDATE jobs SET index_state='deleted',index_info=NULL,updated_at=? WHERE document_id=? AND status='completed' "
+                              "AND (index_state IS NULL OR index_state NOT IN ('pending','indexing'))", (time.time(), document_id)).rowcount
 
     def index_counts(self):
         with self.connect() as db:
