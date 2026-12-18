@@ -69,7 +69,9 @@ def test_index_search_and_replace(tmp_path, chunks):
     assert info["embed_model"].startswith("BAAI/bge-m3")
     index_result(result_dir(tmp_path, "other"), embedder=embedder, store=chunks, document_id="doc-b", job_id="j2", filename="b.pdf")
 
-    assert info["points"] == len(PARAGRAPHS)
+    assert info["points"] == len(PARAGRAPHS) and info["pages"] == len(PARAGRAPHS)
+    (folder / "content_list_v2.json").write_text(json.dumps([[]] * 7))  # có trang trắng cuối: đếm theo MinerU
+    assert index_result(folder, embedder=embedder, store=chunks, document_id="doc-a", job_id="j1", filename="a.pdf")["pages"] == 7
     for mode in ("hybrid", "dense", "sparse"):
         hits = search("đo hoạt tính chống oxy hóa", embedder=embedder, store=chunks, limit=3, mode=mode, document_ids=["doc-a"])
         assert hits and all(h["document_id"] == "doc-a" for h in hits)

@@ -114,21 +114,28 @@ trong API Service 1 (bước 3) để không nạp hai bản.
 ```text
 1. Trình duyệt ──multipart──► chat POST /api/documents ──proxy──► mini_backend POST /api/documents
 2. mini_backend: kiểm tra đuôi/kích thước → stream vào var/files/tmp → sha256
-   ├─ sha256 đã có và chưa xóa → trả tài liệu cũ (HTTP 200, "duplicate": true)
+   ├─ sha256 đã có và chưa xóa → trả tài liệu cũ (HTTP 200, "duplicate": true); tài liệu cũ failed → xử lý lại
    └─ mới: đổi tên atomic thành var/files/{document_id}{suffix}; ghi documents(status=uploaded); outbox document.submitted
-3. mini_backend → Service 1 POST /v1/ocr/jobs/from-server?path=…&document_id=…&index=true
-                  Idempotency-Key: doc-{document_id}   → lưu job_id, status=processing
+3. Poller (đánh thức ngay khi có upload) → Service 1 POST /v1/ocr/jobs/from-server?path=…&document_id=…&filename=…&index=true
+                  Idempotency-Key: doc-{document_id}-g{generation}   → lưu job_id, status=processing
 4. Poller (mỗi 2 s, các tài liệu chưa kết thúc) → GET /v1/ocr/jobs/{job_id} → ánh xạ trạng thái (bảng dưới)
 5. Trình duyệt poll chat GET /api/documents (hoặc /api/documents/{id}) để hiện tiến độ
 ```
 
 | Service 1: `status` / `index_state` | Tài liệu (`documents.status`) |
 |---|---|
-| (chưa gửi được: Service 1 chưa ready, hàng đợi đầy) | `uploaded` (poller gửi lại, tối đa 5 lần, giãn cách tăng dần) |
+| (chưa gửi được: Service 1 chưa ready, hàng đợi đầy, mất kết nối) | `uploaded`, `error` = "Đang chờ Service 1: …" (gửi lại sau 2, 4, 8, 16, 32, 60, 60 s; lần thứ 8 vẫn lỗi → `failed`, tổng ≈ 3 phút, đủ cho Service 1 warm-up) |
+| (Service 1 từ chối hẳn: 400, 403, 413, 415…) | `failed` ngay |
 | `queued`, `processing`, `storing` | `processing` |
 | `completed` + `pending` / `indexing` | `indexing` |
 | `completed` + `indexed` | `ready` (lưu `points` từ `index_info`) |
-| `failed`, `canceled`, hoặc `completed` + `failed`/`skipped` | `failed` (lưu `error`) |
+| `failed`, `canceled`, hoặc `completed` + `failed`/`skipped`/`deleted`; job không còn (404) | `failed` (lưu `error`) |
+
+Poller chỉ thấy trạng thái tại lúc hỏi: tài liệu nhỏ có thể đi thẳng `processing` → `ready`, khi đó outbox không có
+`document.indexing`. Upload lại một tài liệu `failed` (cùng nội dung) tăng `generation` nên Service 1 nhận khóa
+idempotency mới và tạo job mới. Tên file gốc chỉ là `filename` hiển thị (đi vào payload Qdrant để trích dẫn hiện
+đúng tên); trên đĩa file mang tên `{document_id}{suffix}`, quyền 0600, nên Service 1 phải chạy cùng user với
+mini_backend.
 
 Service 1 đọc file qua `from-server` nên `OCR_ENGINE_SERVER_FILE_ROOTS` phải chứa `var/files` (tuyệt đối). Đây
 cũng là mô hình gần với "Service 1 đọc file ở MinIO" nhất: chỉ gửi vị trí file, không gửi bytes.
@@ -164,13 +171,14 @@ thiếu, chuyển tiếp qua BE/qa/Service 1, ghi vào log của mọi service).
 
 | Method | Đường dẫn | Mô tả |
 |---|---|---|
-| `POST` | `/api/documents` | multipart `file`. 201 tài liệu mới; 200 nếu trùng sha256. 413 quá `BACKEND_MAX_BYTES` (mặc định 250 MiB, bằng Service 1); 415 đuôi không hỗ trợ |
-| `GET` | `/api/documents?status=&limit=&offset=` | Danh sách, mới nhất trước |
-| `GET` | `/api/documents/{id}` | Một tài liệu |
-| `DELETE` | `/api/documents/{id}` | Xem 4.3 |
-| `GET` | `/api/documents/{id}/file` | File gốc |
-| `GET` | `/api/documents/{id}/pages/{n}` | Ảnh PNG trang `n` (đếm từ 1); proxy `GET /api/jobs/{job_id}/pages/{n}` của Service 1 |
-| `GET` | `/health/live`, `/health/ready` | ready khi DB mở được và Service 1 trả lời `/health/live` |
+| `POST` | `/api/documents` | multipart `file` (nhận theo luồng, không qua file tạm). 201 tài liệu mới (header `Location`); 200 nếu trùng sha256 (`duplicate: true`). 400 không phải multipart/thiếu file/file rỗng; 413 quá `BACKEND_MAX_BYTES` (mặc định 250 MiB, bằng Service 1); 415 đuôi không hỗ trợ |
+| `GET` | `/api/documents?status=&limit=&offset=` | `{"items": [Document…], "total", "limit", "offset"}`, mới nhất trước; mặc định bỏ tài liệu đã xóa, `status=deleted` để xem; `limit` 1–200 (50) |
+| `GET` | `/api/documents/{id}` | Một tài liệu (cả tài liệu đã xóa); 404 nếu không có |
+| `DELETE` | `/api/documents/{id}` | Xem 4.3; trả tài liệu với `status: deleted` (gọi lại vẫn 200). 409 đang xử lý; 502 Service 1 không xóa được |
+| `GET` | `/api/documents/{id}/file` | File gốc, `Content-Disposition: inline` với tên gốc; 404 sau khi xóa |
+| `GET` | `/api/documents/{id}/pages/{n}` | Ảnh PNG trang `n` (đếm từ 1) như Service 1 đã OCR (đã xoay/nắn); proxy `GET /api/jobs/{job_id}/pages/{n}`; 404 ngoài phạm vi |
+| `GET` | `/api/events?after=&limit=` | Outbox theo `seq`: `{"events": [{"seq", …DocumentEvent}], "next"}` (tra cứu, kiểm thử) |
+| `GET` | `/health/live`, `/health/ready` | ready khi thư mục file ghi được, DB mở được và Service 1 trả lời `/health/live` |
 
 Tài liệu:
 
@@ -179,6 +187,9 @@ Tài liệu:
  "status": "ready", "job_id": "…", "pages": 11, "points": 58, "error": null,
  "created_at": "2026-12-18T08:00:00Z", "updated_at": "…", "duplicate": false}
 ```
+
+`pages` là số trang của tài liệu (Service 1 trả trong `index_info` khi index xong); `error` cũng dùng để báo lý do
+đang chờ khi `status=uploaded`.
 
 Đuôi hỗ trợ: lấy đúng tập Service 1 nhận (`SUPPORTED_SUFFIXES` trong `mineru_vietocr_engine/cli.py`, module
 không import torch) thay vì chép lại danh sách.
@@ -358,7 +369,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 3 | Service 1: xóa tài liệu, tắt tìm kiếm trong API, xem lại chunk ngắn | 2 | xong |
 | 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | xong |
 | 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | xong |
-| 6 | mini_backend | 2, 3 | vừa |
+| 6 | mini_backend | 2, 3 | xong |
 | 7 | chat service + UI | 5, 6 | lớn |
 | 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | vừa |
 | 9 | Vận hành: systemd, log, tài liệu | 8 | nhỏ |
@@ -475,24 +486,35 @@ JSON.
 Còn lại cho bước 8: một câu liệt kê thiếu vế cuối (ngũ hành tương sinh, nguồn là bảng) — đánh giá độ đầy đủ trên
 bộ câu lớn hơn; đo khi bot nhắc việc cũng đang dùng `:8090` (hàng đợi `queued`).
 
-### Bước 6: mini_backend
+### Bước 6: mini_backend (xong 18/12/2026)
 
-Việc:
-1. `db.py`: SQLite WAL, bảng `documents` (cột như JSON ở 5.1 + `deleted_at`, `attempts`), `outbox`; unique index
-   `sha256` trên tài liệu chưa xóa; migration theo `PRAGMA user_version` như `store.py` của Service 1.
-2. `storage.py`: `FileStorage(root)`; ghi stream vào `tmp/`, fsync, đổi tên atomic; quyền 0600; không bao giờ
-   dùng tên file người dùng làm đường dẫn.
-3. `ocr_client.py`: `submit(document)` gọi `from-server` với `Idempotency-Key: doc-{document_id}`, `index=true`;
-   `status(job_id)`; `delete(document_id)`; `page(job_id, n)`.
-4. `poller.py`: tác vụ nền mỗi 2 s cho tài liệu `uploaded/processing/indexing`; gửi lại tài liệu `uploaded` với
-   giãn cách tăng dần (2, 4, 8, 16, 32 s), quá 5 lần → `failed`; ánh xạ trạng thái theo bảng ở 4.1; mỗi lần đổi
-   ghi outbox trong cùng transaction.
-5. `app.py`: các endpoint ở 5.1; khởi động lại thì poller tự nhặt các tài liệu dở (không cần bước phục hồi riêng
-   vì Service 1 idempotent theo key).
+Đã làm:
+1. `mini_backend/db.py`: SQLite WAL, bảng `documents` (thêm `attempts`, `generation`, `next_attempt_at`,
+   `deleted_at`) và `outbox`; unique index `sha256` trên tài liệu chưa xóa; `PRAGMA user_version=1`. Mọi chuyển trạng
+   thái có điều kiện trạng thái hiện tại; đổi `status` ghi outbox trong cùng transaction.
+2. `storage.py`: ghi vào `tmp/*.part` (0600, `O_EXCL`), fsync, đổi tên atomic thành `{document_id}{suffix}`; file dở
+   bị xóa lúc khởi động.
+3. `upload.py`: đọc multipart theo luồng bằng `python-multipart` (không qua file tạm của Starlette), chặn kích thước
+   khi đang nhận; tên file: bỏ đường dẫn và ký tự điều khiển, NFC, ≤ 240 ký tự, nhận cả `filename*=UTF-8''…`.
+4. `ocr_client.py`, `poller.py`: theo 4.1; khóa theo tài liệu dùng chung giữa poller và request xóa (tài liệu
+   `uploaded` không bị gửi sang Service 1 trong lúc đang xóa). Upload đánh thức poller nên job được gửi ngay.
+5. `app.py`: các endpoint ở 5.1, thêm `/api/events`.
+6. Service 1: route công khai `POST /v1/ocr/jobs/from-server` với tham số `filename` (tên hiển thị; trước đó tên trên
+   đĩa, tức `{document_id}.pdf`, sẽ đi vào payload Qdrant và trích dẫn); `index_info.pages` (số trang, đếm theo
+   `content_list_v2.json` nên tính cả trang trắng).
 
-Xong khi: test với Service 1 giả: upload → ready; trùng sha256; Service 1 chưa ready rồi ready; job failed;
-index failed; xóa (kể cả 409 khi đang xử lý); khởi động lại giữa chừng. Chạy thật: upload một PDF qua `curl`
-tới `ready` và thấy point trong Qdrant.
+Khác kế hoạch: gửi lại tối đa 8 lần, giãn cách tối đa 60 s (≈ 3 phút) thay vì 5 lần (≈ 1 phút), vì Service 1 cần
+~1 phút warm-up sau khi khởi động; khóa idempotency có thêm `-g{generation}` để upload lại tài liệu lỗi thì xử lý lại.
+
+Test (`tests/test_backend.py`, Service 1 giả): upload → processing → indexing → ready và outbox; trùng sha256;
+Service 1 chưa ready rồi ready, và bỏ cuộc sau số lần tối đa; job failed, index failed, upload lại để xử lý lại;
+xóa (409 khi đang xử lý, gọi lại, tài liệu Service 1 chưa biết, upload lại sau khi xóa); khởi động lại giữa chừng
+(job đã gửi trước khi kịp lưu được nhận lại theo khóa); kiểm tra upload (không multipart, thiếu file, đuôi, rỗng,
+quá cỡ, tên có đường dẫn, `filename*`); poller nền được đánh thức.
+
+Chạy thật (18/12/2026): `curl -F file=@"Màu hạt gạo và anthocyanin.pdf"` (11 trang, 1.6 MB) → gửi Service 1 sau
+55 ms → `ready` sau 18 s với 58 point, 11 trang; payload Qdrant có `filename` gốc; ảnh trang 3 đúng; upload lại →
+200 `duplicate`; xóa → 0 point, file bị xóa, outbox `submitted, processing, ready, deleted`.
 
 ### Bước 7: chat service và UI
 

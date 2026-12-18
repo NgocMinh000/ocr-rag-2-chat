@@ -141,6 +141,11 @@ def test_server_files_browse_and_submit(settings, tmp_path):
         stored = settings.data / "jobs" / job["job_id"] / "source.txt"
         assert stored.read_bytes() == "Tiếng Việt".encode()
         assert post(str(root / "sub" / "a.txt"), parse_method="ocr").json()["job_id"] == job["job_id"]
+        # Tên hiển thị (mini_backend lưu file theo document_id); đuôi phải giữ nguyên; route /v1 công khai.
+        assert post(str(root / "sub" / "a.txt"), key="srv-2", filename="Quy chế.pdf").status_code == 400
+        named = c.post("/v1/ocr/jobs/from-server", params={"path": str(root / "sub" / "a.txt"), "filename": "Ghi chú.txt"},
+                       headers={"Idempotency-Key": "srv-3"})
+        assert named.status_code == 202 and named.json()["filename"] == "Ghi chú.txt"
 
 
 def test_claim_cancel_recovery_atomic(client, settings):

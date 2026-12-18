@@ -16,7 +16,8 @@ tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─�
 | Embedding BGE-M3 (dense + sparse), lưu Qdrant, tìm kiếm hybrid | Chạy được (tự index sau OCR, `POST /v1/search`, ô tìm trên web) |
 | Service qa: truy hồi + rerank (`bge-reranker-v2-m3`), ngưỡng dẫn chứng | Chạy được (`POST /v1/retrieve`, cổng 8782) |
 | Service qa: hỏi đáp bằng LLM (Qwen3.5-4B), trích dẫn `[n]`, SSE | Chạy được (`POST /v1/answer`, cổng 8782) |
-| Chat, backend tạm | Đang làm, xem [docs/SERVICES.md](docs/SERVICES.md) |
+| Backend tạm (mini_backend): upload, registry tài liệu, gửi OCR + index, xóa, outbox | Chạy được (`/api/documents`, cổng 8781) |
+| Chat và giao diện hỏi đáp | Đang làm, xem [docs/SERVICES.md](docs/SERVICES.md) |
 
 ## Cấu trúc thư mục
 

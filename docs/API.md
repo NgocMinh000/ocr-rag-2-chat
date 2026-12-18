@@ -38,6 +38,16 @@ idempotency như `auto_rotate`.
 `index=true|false` (tùy chọn): sau khi OCR xong, chia chunk, embedding BGE-M3 và ghi vào Qdrant. Bỏ trống thì
 theo cấu hình server (`OCR_ENGINE_INDEX`, mặc định bật). Tham số nằm trong fingerprint idempotency.
 
+### Gửi file có sẵn trên server
+
+`POST /v1/ocr/jobs/from-server?path=/abs/path/file.pdf&document_id=…&filename=Tên hiển thị.pdf&index=true`
+
+Không có body: Service 1 tự đọc file ở `path`, file phải nằm trong `OCR_ENGINE_SERVER_FILE_ROOTS` (cờ
+`--server-files`; ngoài thư mục đó trả 403). Các tham số khác và `Idempotency-Key` như upload thường.
+`filename` (tùy chọn) là tên hiển thị lưu vào job và payload Qdrant, mặc định tên file trên đĩa; đuôi phải trùng
+đuôi file trên đĩa (khác → 400). mini_backend dùng route này: file lưu theo `document_id`, tên gốc đi qua
+`filename`. Web demo dùng bản cũ `/api/jobs/from-server` (cùng xử lý).
+
 Hỗ trợ PDF, PNG/JPEG/JPG/JP2/WebP/GIF/BMP/TIFF/TIF, DOCX/PPTX/XLSX, TXT.
 Không DOC/PPT/XLS/RTF/ODT; không Office conversion qua LibreOffice.
 Giới hạn: 250 MiB, PDF 200 trang, ảnh 80 megapixel, ảnh nhiều frame bị từ chối.
@@ -58,7 +68,7 @@ hoặc ENGINE_ERROR; quá dung lượng/extension bị từ chối ngay.
 
 Job có thêm `index_requested` (giá trị `index` lúc gửi, `null` = theo server), `index_state` và `index_info`.
 `index_state`: `null` (chưa completed) → `pending` → `indexing` → `indexed` | `failed`, hoặc `skipped`
-(không yêu cầu index), hoặc `deleted` (chunk đã bị xóa bằng `DELETE /v1/documents/{document_id}`). `index_info` khi indexed: `points`, `collection`, `embed_model`, `policy`,
+(không yêu cầu index), hoặc `deleted` (chunk đã bị xóa bằng `DELETE /v1/documents/{document_id}`). `index_info` khi indexed: `points`, `pages` (số trang của tài liệu), `collection`, `embed_model`, `policy`,
 `token_counter`, `embed_seconds`, `seconds`; khi failed: `error`. Lỗi index không đổi `status` của job.
 
 ## Xóa tài liệu khỏi chỉ mục

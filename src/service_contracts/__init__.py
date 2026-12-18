@@ -15,6 +15,7 @@ from .models import (
     Citation,
     Document,
     DocumentEvent,
+    DocumentList,
     DocumentEventType,
     DocumentStatus,
     ErrorCode,
@@ -30,7 +31,7 @@ from .models import (
 
 __all__ = [
     "CONTRACT_VERSION", "DEFAULT_PORTS", "EMBED_MODEL", "AnswerOptions", "AnswerRequest", "AnswerResult",
-    "AnswerStatus", "ChatMessage", "Citation", "Document", "DocumentEvent", "DocumentEventType", "DocumentStatus",
+    "AnswerStatus", "ChatMessage", "Citation", "Document", "DocumentEvent", "DocumentEventType", "DocumentList", "DocumentStatus",
     "ErrorCode", "ErrorEvent", "RetrieveRequest", "RetrieveResult", "Source", "SourcesEvent", "Stage", "StageEvent",
     "StreamEventName",
 ]

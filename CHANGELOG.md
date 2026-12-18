@@ -1,5 +1,13 @@
 # Changelog
 
+## mini_backend (bước 6) — 2026-12-18
+
+- `POST/GET/DELETE /api/documents`, `/file`, `/pages/{n}`, `/api/events`: upload multipart nhận theo luồng vào
+  `var/files`, chống trùng theo sha256, gửi Service 1 qua `from-server` (OCR + index), poller ánh xạ trạng thái
+  `uploaded → processing → indexing → ready | failed`, xóa chunk + file, outbox sự kiện trong SQLite.
+- Service 1: `POST /v1/ocr/jobs/from-server` công khai, tham số `filename` (tên hiển thị trong job và Qdrant);
+  `index_info.pages`.
+
 ## Service qa: trả lời bằng LLM (bước 5) — 2026-12-18
 
 - `POST /v1/answer` (JSON hoặc SSE `stage` → `sources` → `answer` → `done` | `error`): xã giao không gọi LLM; viết

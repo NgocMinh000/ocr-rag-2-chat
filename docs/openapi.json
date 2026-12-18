@@ -245,6 +245,132 @@
         }
       }
     },
+    "/v1/ocr/jobs/from-server": {
+      "post": {
+        "summary": "Submit Server File",
+        "description": "OCR một file có sẵn trong OCR_ENGINE_SERVER_FILE_ROOTS (không gửi bytes). filename: tên hiển thị lưu vào job và\npayload Qdrant (mặc định tên file trên đĩa); đuôi phải trùng đuôi file trên đĩa.",
+        "operationId": "submit_server_file_v1_ocr_jobs_from_server_post",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "parse_method",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "auto",
+              "title": "Parse Method"
+            }
+          },
+          {
+            "name": "inspection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Inspection"
+            }
+          },
+          {
+            "name": "auto_rotate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Auto Rotate"
+            }
+          },
+          {
+            "name": "dewarp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dewarp"
+            }
+          },
+          {
+            "name": "index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Index"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Filename"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ocr/jobs/{job_id}": {
       "get": {
         "summary": "Job Status",

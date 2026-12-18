@@ -59,6 +59,13 @@ class Document(_Response):
     duplicate: bool = False
 
 
+class DocumentList(_Response):
+    items: list[Document]
+    total: int = Field(ge=0)
+    limit: int
+    offset: int
+
+
 DocumentEventType = Literal["document.submitted", "document.processing", "document.indexing", "document.ready",
                             "document.failed", "document.deleted"]
 

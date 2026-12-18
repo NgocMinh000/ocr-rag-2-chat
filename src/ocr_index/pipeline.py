@@ -4,6 +4,7 @@ Câu truy vấn đi qua cùng clean_text như văn bản (NFC, thống nhất d�
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -57,6 +58,17 @@ def payload(unit: dict[str, Any], *, document_id: str, job_id: str, filename: st
     }
 
 
+def page_count(result_dir: Path, pages_with_content: list[int]) -> int:
+    """Số trang của tài liệu: content_list_v2.json của MinerU có một danh sách mỗi trang (kể cả trang trắng)."""
+    try:
+        per_page = json.loads((result_dir / "content_list_v2.json").read_text(encoding="utf-8"))
+        if isinstance(per_page, list):
+            return len(per_page)
+    except (OSError, ValueError):
+        pass
+    return max(pages_with_content, default=-1) + 1
+
+
 def index_result(result_dir: Path, *, embedder: BGEM3Embedder, store: ChunkStore, document_id: str, job_id: str,
                  filename: str, embed_text: Callable[[dict[str, Any]], str] | None = None) -> dict[str, Any]:
     """Index một thư mục kết quả engine; thay toàn bộ point cũ của document_id. Trả thông tin để lưu vào job.
@@ -71,7 +83,7 @@ def index_result(result_dir: Path, *, embedder: BGEM3Embedder, store: ChunkStore
     items = [(point_id(document_id, u["unitId"]), v, payload(u, document_id=document_id, job_id=job_id, filename=filename))
              for u, v in zip(units, vectors)]
     written = store.replace_document(document_id, job_id, items)
-    return {"points": written, "collection": store.collection, "embed_model": EMBED_MODEL, "policy": chunks["policy"],
+    return {"points": written, "pages": page_count(Path(result_dir), chunks["pages"]), "collection": store.collection, "embed_model": EMBED_MODEL, "policy": chunks["policy"],
             "token_counter": chunks["tokenCounter"], "embed_seconds": round(embed_seconds, 3),
             "seconds": round(time.monotonic() - started, 3)}
 

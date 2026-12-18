@@ -319,10 +319,16 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
         parent = None if folder in settings.server_file_roots else str(folder.parent)
         return {"enabled": True, "roots": roots, "path": str(folder), "parent": parent, "entries": entries, "truncated": truncated}
 
+    @app.post("/v1/ocr/jobs/from-server", status_code=202)
     @app.post("/api/jobs/from-server", status_code=202, include_in_schema=False)
     async def submit_server_file(request: Request, path: str, document_id: str = "", parse_method: str = "auto", inspection: bool = False,
-                                 auto_rotate: bool | None = None, dewarp: bool | None = None, index: bool | None = None):
+                                 auto_rotate: bool | None = None, dewarp: bool | None = None, index: bool | None = None,
+                                 filename: str = ""):
+        """OCR một file có sẵn trong OCR_ENGINE_SERVER_FILE_ROOTS (không gửi bytes). filename: tên hiển thị lưu vào job và
+        payload Qdrant (mặc định tên file trên đĩa); đuôi phải trùng đuôi file trên đĩa."""
         source = server_path(path, kind="file")
+        if filename and Path(filename).suffix.lower() != source.suffix.lower():
+            raise HTTPException(400, "filename must keep the suffix of the file on disk")
         if source.stat().st_size > settings.max_bytes:
             raise HTTPException(413, "Document exceeds maximum file size")
 
@@ -331,7 +337,7 @@ def create_app(settings: Settings, *, supervise=True, searcher=None):
                 while chunk := await asyncio.to_thread(stream.read, 1024 * 1024):
                     yield chunk
         try:
-            return await accept_job(request, source.name, document_id, parse_method, inspection, chunks(), auto_rotate, dewarp, index)
+            return await accept_job(request, filename or source.name, document_id, parse_method, inspection, chunks(), auto_rotate, dewarp, index)
         except PermissionError:
             raise HTTPException(403, "Không có quyền đọc file này")
 
