@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hỏi đáp tài liệu</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#question">Bỏ qua tới ô hỏi</a>
+<header class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true">H</span><span class="brand-name">Hỏi đáp tài liệu</span></div>
+  <button id="side-toggle" class="ghost small" type="button" aria-controls="side" aria-expanded="false">Phiên và tài liệu</button>
+  <span id="service-status" class="service-status" role="status"><i aria-hidden="true"></i><span>Đang kiểm tra…</span></span>
+</header>
+
+<main class="layout">
+  <aside id="side" class="side" aria-label="Phiên và tài liệu">
+    <section class="panel">
+      <div class="panel-head"><h2>Phiên</h2><button id="new-conv" class="ghost small" type="button">Phiên mới</button></div>
+      <ul id="conv-list" class="conv-list"></ul>
+      <p id="conv-empty" class="muted small-text">Chưa có phiên nào.</p>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Tài liệu</h2><span id="doc-count" class="muted small-text"></span></div>
+      <label id="drop" class="drop" for="file-input">
+        <input id="file-input" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.jp2,.webp,.gif,.bmp,.tif,.tiff,.docx,.pptx,.xlsx,.txt">
+        <strong>Tải tài liệu lên</strong><span>Kéo thả hoặc bấm để chọn · PDF, ảnh, DOCX, PPTX, XLSX, TXT · tối đa 250 MB</span>
+      </label>
+      <ul id="upload-list" class="upload-list"></ul>
+      <ul id="doc-list" class="doc-list"></ul>
+      <p id="doc-empty" class="muted small-text">Kho chưa có tài liệu. Tải lên để bắt đầu hỏi.</p>
+    </section>
+  </aside>
+
+  <section class="chat" aria-label="Hội thoại">
+    <div id="messages" class="messages" aria-live="polite">
+      <div id="welcome" class="welcome">
+        <h1>Hỏi về nội dung tài liệu</h1>
+        <p>Câu trả lời chỉ dựa trên các tài liệu trong kho và có trích dẫn <span class="cite-sample">[1]</span>. Bấm vào số trích dẫn để xem đúng chỗ trên trang.</p>
+      </div>
+    </div>
+    <form id="ask" class="ask">
+      <p id="scope" class="scope hidden"></p>
+      <div class="ask-row">
+        <textarea id="question" rows="2" maxlength="2000" placeholder="Nhập câu hỏi… (Enter để gửi, Shift+Enter xuống dòng)" aria-label="Câu hỏi"></textarea>
+        <button id="send" class="primary" type="submit">Gửi</button>
+      </div>
+    </form>
+  </section>
+
+  <aside id="viewer" class="viewer hidden" aria-label="Trang được trích dẫn">
+    <div class="viewer-head">
+      <div><h2 id="viewer-title"></h2><p id="viewer-meta" class="muted small-text"></p></div>
+      <button id="viewer-close" class="ghost small" type="button" aria-label="Đóng khung trích dẫn">Đóng</button>
+    </div>
+    <div id="viewer-body" class="viewer-body">
+      <figure id="viewer-page" class="page"><img id="viewer-img" alt=""></figure>
+      <p id="viewer-message" class="muted"></p>
+    </div>
+    <blockquote id="viewer-quote" class="quote"></blockquote>
+    <a id="viewer-file" class="small-text" target="_blank" rel="noopener">Mở file gốc</a>
+  </aside>
+</main>
+</body>
+</html>

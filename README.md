@@ -17,7 +17,7 @@ tài liệu ─► OCR (MinerU 3.4.0 + VietOCR) ─► chuẩn hóa + chunk ─�
 | Service qa: truy hồi + rerank (`bge-reranker-v2-m3`), ngưỡng dẫn chứng | Chạy được (`POST /v1/retrieve`, cổng 8782) |
 | Service qa: hỏi đáp bằng LLM (Qwen3.5-4B), trích dẫn `[n]`, SSE | Chạy được (`POST /v1/answer`, cổng 8782) |
 | Backend tạm (mini_backend): upload, registry tài liệu, gửi OCR + index, xóa, outbox | Chạy được (`/api/documents`, cổng 8781) |
-| Chat và giao diện hỏi đáp | Đang làm, xem [docs/SERVICES.md](docs/SERVICES.md) |
+| Chat (Service 3): giao diện hỏi đáp, phiên, upload tài liệu, xem trang trích dẫn | Chạy được (`http://127.0.0.1:8783/`) |
 
 ## Cấu trúc thư mục
 
@@ -62,7 +62,8 @@ curl -s 127.0.0.1:8782/v1/answer -H 'Content-Type: application/json' \
   -d '{"question": "Anthocyanin có lợi gì cho sức khỏe?"}'                  # JSON; thêm -H 'Accept: text/event-stream' để stream
 ```
 
-Web tại `http://127.0.0.1:8780/`. Từ máy khác dùng SSH tunnel:
+Giao diện hỏi đáp (sau `bin/up.sh start`) tại `http://127.0.0.1:8783/`; web demo OCR của Service 1 tại `http://127.0.0.1:8780/`.
+Kiểm tra cả luồng: `.venv/bin/python tools/smoke_chat.py FILE.pdf "Câu hỏi về FILE?"`. Từ máy khác dùng SSH tunnel:
 `ssh -N -L 8780:127.0.0.1:8780 USER@MÁY_CHẠY`. Không mở service ra Internet: API không có xác thực.
 Không chạy CLI OCR cùng lúc với server trên cùng GPU.
 

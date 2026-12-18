@@ -258,11 +258,22 @@ trong `details`, vì `/v1/retrieve` vẫn chạy được).
 
 | Method | Đường dẫn | Mô tả |
 |---|---|---|
-| `GET` | `/` | UI (HTML/JS tĩnh, không build step, như web demo) |
-| `POST` / `GET` | `/api/conversations` | Tạo / liệt kê phiên (kho chung nên phiên không gắn người dùng; lưu `client_id` của trình duyệt để lọc) |
-| `GET` / `DELETE` | `/api/conversations/{id}` | Xem (kèm tin nhắn) / xóa phiên |
-| `POST` | `/api/conversations/{id}/messages` | Gửi câu hỏi, trả SSE chuyển tiếp từ qa |
-| `*` | `/api/documents*` | Proxy sang mini_backend (trình duyệt chỉ cần một origin, không phải xử lý CORS) |
+| `GET` | `/` | UI (HTML/JS tĩnh ở `chat_service/static/`, không build step, như web demo) |
+| `GET` | `/api/status` | `{"qa": {ok…}, "backend": {ok…}}` theo `/health/ready` của hai service, cho thanh trên của UI |
+| `POST` / `GET` | `/api/conversations` | Tạo / liệt kê phiên (kho chung nên phiên không gắn người dùng; header `X-Client-ID` là id ngẫu nhiên trình duyệt tự sinh, chỉ để lọc danh sách) |
+| `GET` / `DELETE` | `/api/conversations/{id}` | Xem (kèm `messages`) / xóa phiên (204; 409 khi đang trả lời) |
+| `POST` | `/api/conversations/{id}/messages` | `{"content" (1–2.000 ký tự), "document_ids"?}` → SSE (dưới); 409 nếu phiên đang chờ câu trả lời trước |
+| `GET`, `POST`, `DELETE` | `/api/documents*` | Proxy sang mini_backend (một origin, không CORS); upload được stream; backend không chạy → 502 |
+
+Sự kiện SSE của `/messages`: `message` (câu hỏi đã lưu) → các sự kiện của qa nguyên văn (`stage`, `sources`, `answer`,
+`done` hoặc `error`) → `saved` (tin nhắn trợ lý đã lưu). `saved` luôn có, kể cả khi lỗi: `status: "error"`,
+`error` = mã của qa hoặc `qa_unavailable` (không kết nối được / qa trả HTTP lỗi / đóng luồng không có kết quả),
+`content` = câu báo lỗi cho người dùng. Trình duyệt ngắt giữa chừng thì luồng qa bị đóng và tin nhắn lưu với
+`error: "interrupted"`.
+
+Tin nhắn: `{id, conversation_id, role, content, status, query, error, document_ids, citations, sources, timing,
+created_at}`; `status` của trợ lý là một trong bốn `status` của qa hoặc `error`. Lịch sử gửi sang qa: tối đa
+`CHAT_HISTORY_TURNS` lượt (6) gần nhất, tổng ≤ 4.500 ký tự, bỏ lượt mà trợ lý lỗi hoặc từ chối.
 
 ### 5.4 Qdrant: hợp đồng giữa Service 1 và qa
 
@@ -370,7 +381,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 4 | qa phần truy hồi: retrieve + rerank + hiệu chỉnh ngưỡng | 2 | xong |
 | 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | xong |
 | 6 | mini_backend | 2, 3 | xong |
-| 7 | chat service + UI | 5, 6 | lớn |
+| 7 | chat service + UI | 5, 6 | xong |
 | 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | vừa |
 | 9 | Vận hành: systemd, log, tài liệu | 8 | nhỏ |
 
@@ -516,28 +527,36 @@ Chạy thật (18/12/2026): `curl -F file=@"Màu hạt gạo và anthocyanin.pdf
 55 ms → `ready` sau 18 s với 58 point, 11 trang; payload Qdrant có `filename` gốc; ảnh trang 3 đúng; upload lại →
 200 `duplicate`; xóa → 0 point, file bị xóa, outbox `submitted, processing, ready, deleted`.
 
-### Bước 7: chat service và UI
+### Bước 7: chat service và UI (xong 18/12/2026)
 
-Việc:
-1. `db.py`/`history.py`: bảng `conversations(id, client_id, title, created_at, updated_at)`,
-   `messages(id, conversation_id, role, content, status, citations JSON, sources JSON, timing JSON, created_at)`.
-   Tiêu đề phiên = 60 ký tự đầu câu hỏi đầu tiên (không gọi LLM).
-2. `qa_client.py`: gọi `/v1/answer` SSE, chuyển tiếp từng sự kiện; lưu tin nhắn assistant khi `done` hoặc `error`
-   (lưu cả lỗi để người dùng thấy và hỏi lại).
-3. `backend_proxy.py`: proxy `/api/documents*` sang mini_backend, stream upload (không đọc cả file vào RAM).
-4. UI (`static/`), một trang, theo phong cách web demo:
-   - cột trái: danh sách phiên, nút phiên mới; khu tài liệu: upload (kéo thả), danh sách với trạng thái
-     (poll 3 s khi còn tài liệu chưa xong), xóa;
-   - giữa: hội thoại; trong lúc chờ hiện giai đoạn (`đang tìm`, `đang chờ LLM (vị trí 2)`, `đang viết`) và các
-     nguồn ngay khi có sự kiện `sources`; câu trả lời hiện `[n]` thành nút;
-   - bấm `[n]`: khung bên phải hiện ảnh trang (`/api/documents/{id}/pages/{page+1}`) và tô `bboxes` (tỉ lệ theo
-     `page_width/page_height`, như tab Chunk của web demo);
-   - `insufficient_evidence` và `clarify` hiện khác màu, kèm các nguồn gần nhất;
-   - tùy chọn "chỉ hỏi trong tài liệu đã chọn" → gửi `document_ids`.
-5. Văn bản từ người dùng, tài liệu, LLM luôn gán bằng `textContent` (không `innerHTML`), như web demo.
+Đã làm:
+1. `chat_service/db.py`: SQLite WAL, `conversations` và `messages` như kế hoạch (thêm `query`, `error`,
+   `document_ids`); tiêu đề = 60 ký tự đầu câu hỏi đầu tiên.
+2. `qa_client.py`: dựng lịch sử (bỏ lượt lỗi/từ chối, cắt theo độ dài), gọi `/v1/answer` SSE, đọc từng sự kiện.
+   `app.py` chuyển tiếp nguyên văn, lưu tin nhắn trợ lý khi `done`/`error`/mất kết nối/trình duyệt ngắt; một câu hỏi
+   một lúc mỗi phiên.
+3. Proxy `/api/documents*` sang mini_backend: stream body upload và response, chỉ chuyển các header cần thiết.
+4. UI một trang (`static/`), cùng bộ màu với web demo: cột trái phiên + tài liệu (kéo thả upload có thanh tiến độ,
+   trạng thái, poll 3 s khi còn tài liệu đang xử lý, xóa, chọn tài liệu để giới hạn câu hỏi); giữa hội thoại với
+   giai đoạn (`đang tìm`, `đang chờ tới lượt mô hình (vị trí n)`, `đang viết`) và nguồn ngay khi có `sources`;
+   `[n]` thành nút; khung phải hiện ảnh trang và tô `bboxes` theo `page_width/page_height`, kèm đoạn trích (tài liệu
+   đã xóa vẫn xem được đoạn trích); `insufficient_evidence`, `clarify`, lỗi có màu riêng; màn hẹp thu cột trái.
+   Câu trả lời hiển thị markdown tối thiểu mà Qwen hay dùng (`**đậm**`, gạch đầu dòng), dựng bằng DOM.
+5. Mọi văn bản từ người dùng, tài liệu, LLM gán bằng `textContent`/`append(string)`; không `innerHTML`.
+6. `tools/smoke_chat.py`: upload → ready → hỏi → kiểm trích dẫn trỏ vào tài liệu vừa upload → ảnh trang; dọn
+   dẹp sau khi chạy (trừ `--keep`).
 
-Xong khi: test API chat với qa và backend giả (tạo phiên, gửi câu hỏi, SSE chuyển tiếp đúng thứ tự, lưu tin
-nhắn, proxy upload); `tools/smoke_chat.py` chạy luồng upload → ready → hỏi → có trích dẫn trên hệ thống thật.
+Test (`tests/test_chat.py`, qa và backend giả): tạo/liệt kê phiên theo `X-Client-ID`, thứ tự sự kiện SSE, lưu tin
+nhắn kèm trích dẫn, lịch sử của câu nối tiếp, lỗi qa (sự kiện `error`, không kết nối, HTTP 503, đóng luồng) đều
+được lưu và không vào lịch sử, kiểm tra đầu vào, xóa phiên, proxy upload/ảnh/lỗi/backend tắt, trang UI.
+JS được kiểm cú pháp và thử phần hiển thị `[n]` bằng `node` của VS Code server (máy không có trình duyệt).
+
+Chạy thật (18/12/2026, cả bộ qua `bin/up.sh`): `tools/smoke_chat.py data/samples/fulldoc/ctu_6782.pdf "Giống lúa
+nào có hàm lượng anthocyanin cao nhất?"` → ready sau 20 s (11 trang, 58 point) → trả lời sau 17 s với 4 trích dẫn
+đúng trang (5, 9, 1, 6) → ảnh trang mở được → dọn dẹp; tổng 39 s, OK.
+
+Chưa làm: chưa thử UI trên trình duyệt thật ở máy này (cần mở qua SSH tunnel `-L 8783:127.0.0.1:8783`). Câu trả lời
+dài (~250 token) mất ~17 s vì LLM không stream; khi server LLM có stream thì chuyển `answer` thành `delta`.
 
 ### Bước 8: đánh giá và smoke test đầu-cuối
 

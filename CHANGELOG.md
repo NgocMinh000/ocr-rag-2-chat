@@ -1,5 +1,12 @@
 # Changelog
 
+## Chat service và UI (bước 7) — 2026-12-18
+
+- Service 3 (`:8783`): UI hỏi đáp một trang (phiên, upload kéo thả, danh sách tài liệu, giới hạn câu hỏi trong tài
+  liệu đã chọn, trả lời có trích dẫn `[n]` mở ảnh trang với vùng được tô); phiên và tin nhắn trong SQLite; SSE
+  chuyển tiếp từ qa kèm sự kiện `message`/`saved`; proxy `/api/documents*` sang mini_backend.
+- `tools/smoke_chat.py`: smoke test đầu-cuối upload → ready → hỏi → trích dẫn → ảnh trang.
+
 ## mini_backend (bước 6) — 2026-12-18
 
 - `POST/GET/DELETE /api/documents`, `/file`, `/pages/{n}`, `/api/events`: upload multipart nhận theo luồng vào
