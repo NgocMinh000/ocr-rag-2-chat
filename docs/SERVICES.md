@@ -242,7 +242,7 @@ luôn 200, lỗi đến bằng sự kiện `error`.
 | Giá trị | Khi nào | `answer` |
 |---|---|---|
 | `answered` | có câu trả lời và ít nhất một trích dẫn hợp lệ | văn bản có `[n]` |
-| `insufficient_evidence` | điểm rerank cao nhất < ngưỡng, LLM báo không đủ thông tin, hoặc câu trả lời không có trích dẫn hợp lệ | câu từ chối cố định + gợi ý hỏi lại; `sources` vẫn trả để người dùng tự xem |
+| `insufficient_evidence` | điểm rerank cao nhất < ngưỡng, LLM báo không đủ thông tin, câu trả lời không có trích dẫn hợp lệ, hoặc câu đầu của LLM nói tài liệu không nêu điều được hỏi (từ chối mềm) | câu từ chối cố định + gợi ý hỏi lại; từ chối mềm thì giữ văn bản của LLM (tài liệu có gì, thiếu gì) và `citations`; `sources` vẫn trả để người dùng tự xem |
 | `clarify` | bước phân tích thấy câu hỏi mơ hồ (chỉ khi bật phân tích) | câu hỏi lại người dùng |
 | `chitchat` | chào hỏi, cảm ơn (luật đơn giản, không gọi LLM) | câu trả lời cố định |
 
@@ -309,13 +309,14 @@ question + history
   ├─ 5. ghép prompt: hệ thống + nguồn [1]..[k] (≤ QA_CONTEXT_TOKENS) + 2 lượt gần nhất + câu hỏi
   ├─ 6. LLM: max_tokens 512, temperature 0, enable_thinking=false, timeout 120 s, xếp hàng (1 lời gọi một lúc)
   └─ 7. hậu kiểm bằng code: tách [n], bỏ n không tồn tại, dấu hiệu "KHÔNG ĐỦ THÔNG TIN" hoặc 0 trích dẫn hợp lệ
-        → insufficient_evidence; còn lại → answered + citations
+        → insufficient_evidence; câu đầu kiểu "tài liệu không nêu…" → insufficient_evidence giữ văn bản + citations;
+        còn lại → answered + citations
 ```
 
 | Tham số (biến môi trường) | Mặc định ban đầu | Cách chốt |
 |---|---|---|
 | `QA_LLM_URL`, `QA_LLM_MODEL` | `http://127.0.0.1:8090/v1`, `qwen3.5-4b` | |
-| `QA_ANALYZE` | `auto` (`always` / `off`) | so độ trễ và độ đúng câu hỏi nối tiếp ở bước 8 |
+| `QA_ANALYZE` | `auto` (`always` / `off`; chốt ở bước 8) | câu nối tiếp đủ ý 9/10 so với 8/10 khi `off`, thêm ~1.2 s ([EVALUATION.md](EVALUATION.md#hỏi-đáp)) |
 | `QA_CANDIDATES` | 30 | |
 | `QA_TOP_K` | 5 | |
 | `QA_EVIDENCE_THRESHOLD`, `QA_MIN_RERANK` | 0.05, 0.02 (chốt ở bước 4) | 0 câu có đáp án bị từ chối nhầm, 20/20 câu ngoài phạm vi bị từ chối ([EVALUATION.md](EVALUATION.md#rerank-và-ngưỡng-dẫn-chứng-service-qa)); xem lại ở bước 8 |
@@ -333,7 +334,12 @@ Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu được cung
 - Sau mỗi câu có thông tin từ nguồn, ghi số nguồn trong ngoặc vuông, ví dụ [1] hoặc [1][3].
 - Nếu các nguồn không chứa câu trả lời, chỉ trả lời đúng một dòng: KHÔNG ĐỦ THÔNG TIN
 - Trả lời bằng tiếng Việt, ngắn gọn, giữ nguyên số liệu, tên riêng, mã số như trong nguồn.
+- Không lấy con số hay chi tiết của một đại lượng khác thay cho đại lượng được hỏi. Nếu nguồn chỉ có thông tin liên
+  quan mà không có đúng điều được hỏi, câu đầu tiên nói rõ tài liệu không nêu điều đó, rồi mới tóm tắt điều tài liệu có.
 ```
+
+Luật cuối thêm ở bước 8 sau một câu bịa (lấy số %O thay cho diện tích BET). Lịch sử gửi bước viết lại câu hỏi được bỏ
+`[n]`, để câu viết lại không mang số trích dẫn vào truy vấn.
 
 Mỗi nguồn trong prompt: `[n] {filename}, trang {page+1}, {page_headers nếu có}, mục {section_path cuối}\n{text}`.
 Header trang không được embed nhưng có trong payload; đưa vào prompt để LLM biết bảng số liệu thuộc công ty/kỳ nào.
@@ -382,7 +388,7 @@ rủi ro nhất (chất lượng, độ trễ).
 | 5 | qa phần trả lời: LLM, prompt, trích dẫn, SSE, hàng đợi | 4 | xong |
 | 6 | mini_backend | 2, 3 | xong |
 | 7 | chat service + UI | 5, 6 | xong |
-| 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | vừa |
+| 8 | Đánh giá câu trả lời và smoke test đầu-cuối | 7 | xong |
 | 9 | Vận hành: systemd, log, tài liệu | 8 | nhỏ |
 
 ### Bước 2: nền chung (xong 18/12/2026)
@@ -558,18 +564,23 @@ nào có hàm lượng anthocyanin cao nhất?"` → ready sau 20 s (11 trang, 5
 Chưa làm: chưa thử UI trên trình duyệt thật ở máy này (cần mở qua SSH tunnel `-L 8783:127.0.0.1:8783`). Câu trả lời
 dài (~250 token) mất ~17 s vì LLM không stream; khi server LLM có stream thì chuyển `answer` thành `delta`.
 
-### Bước 8: đánh giá và smoke test đầu-cuối
+### Bước 8: đánh giá và smoke test đầu-cuối (xong 18/12/2026)
 
-Việc:
-1. Bộ câu hỏi `data/eval/qa.jsonl` (ngoài git), khoảng 50 câu do người **chưa đọc chunk** soạn từ tài liệu thật:
-   30 câu có đáp án (ghi đáp án ngắn + tài liệu + trang), 10 câu nối tiếp (có history), 10 câu ngoài phạm vi.
-2. `tools/eval/eval_qa.py`: gọi `/v1/answer` (JSON), ghi bảng kết quả; chấm tự động phần đo được: trích dẫn đúng
-   tài liệu/trang, từ chối đúng câu ngoài phạm vi, từ chối nhầm câu có đáp án, độ trễ p50/p95; xuất file để người
-   chấm độ đúng câu trả lời (đúng / đúng một phần / sai / bịa).
-3. So `QA_ANALYZE=auto` với `off` trên 10 câu nối tiếp.
-4. `tools/smoke_chat.py` vào `bin/smoke.sh`.
+Đã làm:
+1. `data/eval/qa.jsonl` (ngoài git), 53 câu: 33 có đáp án, 10 nối tiếp (có history), 5 ngoài phạm vi, 5 "suýt trúng"
+   (tài liệu liên quan nhưng không có chi tiết được hỏi). Mỗi câu có đoạn `evidence` đã kiểm tồn tại trong chunk và
+   `keys` (regex). Khác kế hoạch: Claude soạn sau khi đọc tài liệu, không phải người chưa đọc chunk; số đo là cận trên.
+2. `tools/eval/eval_qa.py`: gọi `/v1/answer` (JSON, debug), chấm tự động trả lời/từ chối, trích đúng tài liệu, đúng
+   đoạn, đủ ý, độ trễ p50/p95; xuất CSV để chấm tay.
+3. Sửa sau lượt đầu: luật prompt chống lấy số của đại lượng khác; nhận dạng từ chối mềm (`citations.soft_refusal`)
+   → `insufficient_evidence` giữ văn bản và trích dẫn; bỏ `[n]` khỏi lịch sử và câu viết lại.
+4. So `QA_ANALYZE=auto` với `off` trên 10 câu nối tiếp: giữ `auto`.
+5. `bin/smoke-chat.sh` chạy `tools/smoke_chat.py` với PDF mẫu (`bin/smoke.sh` giữ nguyên: smoke OCR CLI).
 
-Xong khi: số đo ghi trong `docs/EVALUATION.md` mục "Hỏi đáp"; danh sách lỗi điển hình và việc cần làm tiếp.
+Kết quả (chi tiết ở [EVALUATION.md](EVALUATION.md#hỏi-đáp)): có đáp án 31/33 đúng, 2 đúng một phần; nối tiếp 9/10;
+từ chối 10/10 câu ngoài phạm vi và suýt trúng; 0 bịa; tổng p50 2.9 s, p95 6.3 s. Smoke đầu-cuối OK trong 25 s.
+
+Lỗi còn lại: so sánh số lớn (mô hình 4B), thông tin bị tách chunk do thứ tự đọc OCR, tài liệu tự mâu thuẫn.
 
 ### Bước 9: vận hành
 
@@ -578,7 +589,7 @@ thứ tự khởi động (Qdrant → Service 1 → qa → backend → chat); lo
 (số câu hỏi theo `status`, độ trễ LLM); cập nhật README (bảng trạng thái, bắt đầu nhanh), `docs/OPERATIONS.md`,
 `docs/ARCHITECTURE.md` (trỏ về tài liệu này).
 
-Xong khi: khởi động lại máy, cả bộ tự lên; `bin/smoke.sh` qua.
+Xong khi: khởi động lại máy, cả bộ tự lên; `bin/smoke-chat.sh` qua.
 
 ## 9. Việc để sau giai đoạn demo
 

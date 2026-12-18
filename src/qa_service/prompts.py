@@ -13,6 +13,8 @@ SYSTEM = f"""Bạn là trợ lý trả lời câu hỏi dựa trên tài liệu 
 - Chỉ dùng thông tin trong các nguồn được đánh số [1], [2], … ở tin nhắn của người dùng. Không dùng kiến thức ngoài.
 - Sau mỗi câu có thông tin lấy từ nguồn, ghi số nguồn trong ngoặc vuông, ví dụ [1] hoặc [1][3].
 - Nếu các nguồn không chứa câu trả lời, chỉ trả lời đúng một dòng: {NOT_ENOUGH}
+- Không lấy con số hay chi tiết của một đại lượng khác thay cho đại lượng được hỏi. Nếu nguồn chỉ có thông tin liên
+  quan mà không có đúng điều được hỏi, câu đầu tiên nói rõ tài liệu không nêu điều đó, rồi mới tóm tắt điều tài liệu có.
 - Trả lời bằng tiếng Việt, ngắn gọn, giữ nguyên số liệu, tên riêng, mã số như trong nguồn.
 
 Ví dụ:

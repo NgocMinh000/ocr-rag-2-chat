@@ -34,12 +34,24 @@ def says_not_enough(answer: str) -> bool:
     return folded.startswith(NOT_ENOUGH) or folded in {NOT_ENOUGH, f"{NOT_ENOUGH}!"}
 
 
+# "Từ chối mềm": câu đầu nói tài liệu không có điều được hỏi (kèm trích dẫn tới phần liên quan). Chỉ xét câu đầu,
+# để câu trả lời đúng có thêm một câu "tài liệu không nêu …" ở cuối vẫn là answered.
+_SOFT = re.compile(r"(nguồn|tài liệu|văn bản|bảng|bài)[^.\n]{0,60}?(không|chưa)\s+(hề\s+)?"
+                   r"(chứa|nêu|đề cập|có thông tin|cung cấp|ghi|nói|cho biết|có số liệu|có dữ liệu)")
+
+
+def soft_refusal(answer: str) -> bool:
+    first = re.split(r"(?<=[.!?])\s|\n", answer.strip(), maxsplit=1)[0]
+    return bool(_SOFT.search(unicodedata.normalize("NFC", first).lower()))
+
+
 @dataclass
 class Checked:
     status: AnswerStatus
     citations: list[Citation] = field(default_factory=list)
     invalid: list[int] = field(default_factory=list)       # số [n] không ứng với nguồn nào
     cited: list[int] = field(default_factory=list)          # số hợp lệ, theo thứ tự xuất hiện
+    soft: bool = False                                      # từ chối mềm: giữ lời giải thích và trích dẫn của LLM
 
 
 def check(answer: str, sources: list[Source]) -> Checked:
@@ -56,6 +68,8 @@ def check(answer: str, sources: list[Source]) -> Checked:
     if not cited:
         return Checked(AnswerStatus.insufficient_evidence, invalid=invalid)
     citations = [Citation(n=n, **sources[n - 1].model_dump()) for n in sorted(cited)]
+    if soft_refusal(answer):
+        return Checked(AnswerStatus.insufficient_evidence, citations=citations, invalid=invalid, cited=cited, soft=True)
     return Checked(AnswerStatus.answered, citations=citations, invalid=invalid, cited=cited)
 
 

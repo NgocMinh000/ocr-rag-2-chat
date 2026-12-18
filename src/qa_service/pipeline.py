@@ -161,10 +161,14 @@ class AnswerPipeline:
         checked = citations.check(reply.text, prompt.sources)
         if debug is not None:
             debug["invalid_citations"] = checked.invalid
+        answer = citations.strip_invalid(reply.text, checked.invalid)
+        if checked.soft:  # tài liệu không có đúng điều được hỏi: giữ lời giải thích (nói tài liệu có gì) và trích dẫn
+            yield "answer", {"text": answer}
+            yield finish(AnswerStatus.insufficient_evidence, answer, query, citations=checked.citations, sources=sources)
+            return
         if checked.status is not AnswerStatus.answered:
             yield finish(AnswerStatus.insufficient_evidence, INSUFFICIENT, query, sources=sources)
             return
-        answer = citations.strip_invalid(reply.text, checked.invalid)
         yield "answer", {"text": answer}
         yield finish(AnswerStatus.answered, answer, query, citations=checked.citations, sources=sources)
 

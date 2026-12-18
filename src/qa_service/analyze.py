@@ -31,6 +31,9 @@ REWRITE_SYSTEM = (
 )
 
 
+_CITE = re.compile(r"\s*\[\d+(?:\s*[,\-–]\s*\d+)*\]")
+
+
 def _norm(text: str) -> str:
     text = unicodedata.normalize("NFC", text).lower()
     text = re.sub(r"[^\w\s]", " ", text)
@@ -58,7 +61,7 @@ def rewrite_messages(question: str, history: list[ChatMessage], *, max_chars: in
     lines = []
     for message in history[-6:]:
         who = "Người dùng" if message.role == "user" else "Trợ lý"
-        content = " ".join(message.content.split())
+        content = " ".join(_CITE.sub("", message.content).split())  # [1] trong câu trả lời cũ bị chép vào câu viết lại
         lines.append(f"{who}: {content[:max_chars]}{'…' if len(content) > max_chars else ''}")
     lines.append(f"Câu hỏi cuối: {question}")
     return [{"role": "system", "content": REWRITE_SYSTEM},
@@ -67,7 +70,7 @@ def rewrite_messages(question: str, history: list[ChatMessage], *, max_chars: in
 
 def parse_rewrite(reply: str, question: str) -> Analysis:
     line = next((part.strip() for part in reply.splitlines() if part.strip()), "")
-    line = line.strip().strip('"“”').strip()
+    line = " ".join(_CITE.sub("", line).split()).strip('"“”').strip()
     if line.upper().startswith(CLARIFY_PREFIX):
         ask = line[len(CLARIFY_PREFIX):].strip()
         return Analysis(query=question, clarify=ask or "Bạn có thể nói rõ hơn bạn muốn hỏi về tài liệu nào không?")

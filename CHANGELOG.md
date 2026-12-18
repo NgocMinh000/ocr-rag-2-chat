@@ -1,5 +1,14 @@
 # Changelog
 
+## Đánh giá hỏi đáp và smoke đầu-cuối (bước 8) — 2026-12-18
+
+- `tools/eval/eval_qa.py`: đánh giá `/v1/answer` trên bộ 53 câu (có đáp án, nối tiếp, ngoài phạm vi, suýt trúng),
+  chấm tự động + CSV chấm tay. Kết quả: 31/33 đúng, 9/10 câu nối tiếp, 10/10 từ chối đúng, 0 bịa; p50 2.9 s
+  ([docs/EVALUATION.md](docs/EVALUATION.md#hỏi-đáp)).
+- qa: luật prompt không lấy số của đại lượng khác; câu trả lời mở đầu bằng "tài liệu không nêu…" thành
+  `insufficient_evidence` nhưng giữ văn bản và trích dẫn; bỏ `[n]` khỏi lịch sử khi viết lại câu hỏi.
+- `bin/smoke-chat.sh`: smoke đầu-cuối qua chat với PDF mẫu.
+
 ## Chat service và UI (bước 7) — 2026-12-18
 
 - Service 3 (`:8783`): UI hỏi đáp một trang (phiên, upload kéo thả, danh sách tài liệu, giới hạn câu hỏi trong tài

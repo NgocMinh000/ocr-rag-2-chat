@@ -189,3 +189,17 @@ def test_answer_sse_unexpected_error(tmp_path, store):  # noqa: F811
     with client_for(tmp_path, store, FakeLLM(RuntimeError("bug"))) as c:
         events = sse(c.post("/v1/answer", json={"question": "Thủ đô của Việt Nam là gì?"}, headers={"Accept": "text/event-stream"}))
     assert events[-1][0] == "error" and events[-1][1]["code"] == "internal"
+
+
+def test_soft_refusal_and_rewrite_citations(tmp_path, store):  # noqa: F811
+    assert citations.soft_refusal("Nguồn cung cấp không nêu con số cụ thể, chỉ nói FED được kỳ vọng hạ lãi suất [1].")
+    assert citations.soft_refusal("Bảng cân đối kế toán trong nguồn [1] không chứa thông tin về lợi nhuận.")
+    assert not citations.soft_refusal("Màu hạt hoàn toàn không có sự tương quan với anthocyanin [1].")
+    assert not citations.soft_refusal("Tổng tài sản là 207 tỷ [1]. Tài liệu không nêu lợi nhuận.")  # chỉ xét câu đầu
+    messages = analyze.rewrite_messages("Câu chuyện muốn nói gì?", [ChatMessage(role="assistant", content="Hoa và lá [1][2].")])
+    assert "[1]" not in messages[1]["content"]
+    assert analyze.parse_rewrite("Câu chuyện hoa và lá [1] muốn nói gì?", "x").query == "Câu chuyện hoa và lá muốn nói gì?"
+    with client_for(tmp_path, store, FakeLLM("Tài liệu không nêu thủ đô của Pháp, chỉ nói về Hà Nội [1].")) as c:
+        body = c.post("/v1/answer", json={"question": "Thủ đô của Pháp là gì?"}).json()
+    assert body["status"] == "insufficient_evidence" and body["answer"].startswith("Tài liệu không nêu")
+    assert [x["n"] for x in body["citations"]] == [1]

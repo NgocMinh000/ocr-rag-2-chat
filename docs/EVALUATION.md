@@ -176,3 +176,73 @@ các câu trên tới qa.
 - Lỗi thấy được: câu "ngũ hành tương sinh" bỏ vế cuối "Thổ sinh Kim" dù nguồn (một bảng) có đủ. Chữ sai trong câu
   về quê Lê Hữu Trác là lỗi OCR có sẵn trong nguồn, LLM chép đúng nguồn.
 
+
+## Hỏi đáp
+
+18/12/2026, bước 8. `tools/eval/eval_qa.py` gửi từng câu của `data/eval/qa.jsonl` (ngoài git) tới `POST /v1/answer`
+(JSON, `debug: true`), chấm tự động rồi ghi `report-*.json` và `grading-*.csv` (UTF-8 BOM, mở được bằng Excel) để
+người chấm độ đúng. Qwen3.5-4B fp16 trên `:8090`, collection `eval_chunks` (11 tài liệu), `QA_ANALYZE=auto`.
+
+```bash
+.venv/bin/python tools/eval/eval_qa.py --url http://127.0.0.1:8782 --set data/eval/qa.jsonl \
+  --out data/eval/report-answer.json --grading data/eval/grading-answer.csv [--only followup] [--label v2]
+```
+
+Bộ câu hỏi: 53 câu. 33 câu có đáp án (`answerable`), 10 câu nối tiếp có `history` (`followup`), 5 câu ngoài phạm vi
+(`out_of_scope`: chủ đề không có trong kho), 5 câu "suýt trúng" (`near_miss`: hỏi một chi tiết mà tài liệu liên quan
+không có, ví dụ diện tích BET của một mẫu chỉ có số EDX). Mỗi câu có `evidence` (đoạn văn trong chunk của đúng tài
+liệu, đã kiểm tồn tại) và `keys` (regex các ý bắt buộc). **Lưu ý:** bộ câu hỏi do Claude soạn sau khi đọc tài liệu,
+không phải người chưa đọc chunk như kế hoạch, nên cách hỏi gần với văn bản hơn câu hỏi thật; số đo dưới đây là cận
+trên. Cần một bộ do người dùng thật soạn trước khi chốt chất lượng.
+
+Chấm tự động: `answered` (status `answered`), `retrieved_doc` (đúng tài liệu trong `sources`), `cited_doc` (có trích
+dẫn vào đúng tài liệu), `evidence` (một trích dẫn chứa đoạn `evidence`), `keys` (câu trả lời khớp mọi regex); với câu
+ngoài phạm vi và suýt trúng: `refused` (status `insufficient_evidence` hoặc `clarify`).
+
+| | v1 | v2 (sau sửa) |
+|---|---:|---:|
+| Có đáp án (33): trả lời / trích đúng tài liệu / đúng đoạn / đủ ý | 1.00 / 1.00 / 0.94 / 0.97 | 0.97 / 1.00 / 0.97 / 0.97 |
+| Nối tiếp (10): trả lời / đúng đoạn / đủ ý | 0.90 / 0.90 / 0.80 | 1.00 / 1.00 / 0.90 |
+| Ngoài phạm vi (5): từ chối | 1.00 (trước LLM) | 1.00 (trước LLM) |
+| Suýt trúng (5): từ chối | 0.40 | 1.00 |
+| Tổng p50 / p95 | 2.94 / 4.93 s | 2.91 / 6.32 s |
+| LLM trả lời p50; viết lại câu hỏi p50 | 2.35 s; 1.27 s | 2.33 s; 1.18 s |
+
+Prompt 532–3.078 token, câu trả lời 13–125 token (trung vị 35). Không lỗi, không câu nào chạm `max_tokens`.
+
+Sửa giữa v1 và v2 (lỗi thấy ở v1):
+- n07 **bịa**: hỏi diện tích BET, LLM trả "26,02 m²/g" là số %O của EDX. Thêm luật vào prompt: không lấy số của đại
+  lượng khác; nếu nguồn chỉ có thông tin liên quan thì câu đầu nói rõ tài liệu không nêu.
+- n08, n10: LLM nói "tài liệu không đề cập…" rồi vẫn trích dẫn, nên bị tính `answered`. `citations.soft_refusal`
+  nhận dạng câu đầu kiểu "nguồn/tài liệu … không nêu/đề cập/cung cấp…" → `insufficient_evidence`, nhưng giữ văn bản
+  của LLM và trích dẫn (người dùng thấy tài liệu có gì).
+- f10: câu viết lại chép cả `[1]` từ lịch sử vào truy vấn. Bỏ `[n]` khỏi lịch sử gửi bước viết lại và khỏi kết quả.
+
+Chấm tay v2 (Claude chấm, theo `grading-answer.csv`; đúng / đúng một phần / sai / bịa):
+- Có đáp án: 31 đúng, 2 đúng một phần, 0 sai, 0 bịa.
+  - a06: tự mâu thuẫn ("có tương quan… nhưng hoàn toàn không có sự tương quan"); chính tài liệu có câu mâu thuẫn
+    ở mục 3.3.
+  - a10: từ chối mềm kèm một phần thông tin; lý do chọn "Phước Ly có amylose trung bình" nằm ở chunk khác vì thứ tự
+    đọc của OCR chen phần tài liệu tham khảo vào giữa đoạn.
+- Nối tiếp: 9/10 đúng. f06 sai: kết luận "giảm" trong khi 207.756.025.134 > 202.353.239.327 (so sánh số lớn).
+- Ngoài phạm vi + suýt trúng: 10/10 từ chối, câu từ chối mềm giải thích đúng tài liệu có gì và thiếu gì; 0 bịa.
+
+`QA_ANALYZE=auto` so với `off` trên 10 câu nối tiếp (`report-answer-followup-off.json`):
+
+| | auto | off |
+|---|---:|---:|
+| Đủ ý | 9/10 | 8/10 |
+| Tổng p50 / lớn nhất | 3.75 / 7.39 s | 2.12 / 8.08 s |
+
+Với `off`, f07 ("Ngoài chuyện lãi suất còn yếu tố nào khác?") bị từ chối vì truy hồi bằng câu mơ hồ không ra đúng đoạn; f06 sai như trên.
+Giữ `auto`: thêm ~1.2 s cho câu có lịch sử, đổi lại câu nối tiếp mơ hồ vẫn tìm đúng.
+
+Smoke đầu-cuối (`bin/smoke-chat.sh`, cả bộ qua `bin/up.sh`): upload `ctu_6782.pdf` → ready sau 20 s → trả lời
+"Phước Ly và Ngự" [1][2] sau 2.9 s → ảnh trang 200 → dọn dẹp; tổng 25 s, OK.
+
+Lỗi điển hình và việc tiếp:
+- So sánh số lớn và suy luận nhiều bước (f06): mô hình 4B yếu; cân nhắc mô hình lớn hơn hoặc bật thinking cho câu
+  có so sánh, đo lại độ trễ.
+- Thông tin bị tách chunk do thứ tự đọc OCR (a10): xem lại thứ tự đọc quanh tài liệu tham khảo ở Service 1.
+- Tài liệu tự mâu thuẫn (a06): LLM chép lại; chấp nhận, trích dẫn cho người dùng tự kiểm.
+- Bộ câu hỏi do người thật soạn mà không đọc chunk; thêm câu hỏi về bảng số liệu tài chính và câu nhiều tài liệu.
